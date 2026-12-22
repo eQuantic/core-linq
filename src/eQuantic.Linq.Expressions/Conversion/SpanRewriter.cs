@@ -88,8 +88,8 @@ internal sealed class SpanRewriter : ExpressionVisitor
         {
             switch (source)
             {
-                case MethodCallExpression { Object: null, Method.Name: "op_Implicit", Arguments: [var operand] }:
-                    source = operand;
+                case MethodCallExpression { Object: null, Method.Name: "op_Implicit", Arguments: { Count: 1 } operands }:
+                    source = operands[0];
                     break;
                 case UnaryExpression { NodeType: ExpressionType.Convert, Method.Name: "op_Implicit" } conversion:
                     source = conversion.Operand;
