@@ -79,6 +79,25 @@ public class EfCoreIntegrationTests
     }
 
     [Test]
+    public void Ordered_text_enums_and_dates_translate()
+    {
+        // Compared with the same rows in memory, ordinally as SQLite does.
+        var orders = TestData.Orders;
+        Assert.That(Ids(_db.Orders.WhereQueryString("customer.name:gt(Bruno)")),
+            Is.EqualTo(orders.Where(o => string.CompareOrdinal(o.Customer.Name, "Bruno") > 0).Select(o => o.Id).Order()).And.Not.Empty);
+        Assert.That(Ids(_db.Orders.WhereQueryString("customer.name:lte(Bruno)")),
+            Is.EqualTo(orders.Where(o => string.CompareOrdinal(o.Customer.Name, "Bruno") <= 0).Select(o => o.Id).Order()).And.Not.Empty);
+        Assert.That(Ids(_db.Orders.WhereQueryString("status:gt(Paid)")),
+            Is.EqualTo(orders.Where(o => o.Status > OrderStatus.Paid).Select(o => o.Id).Order()).And.Not.Empty);
+        Assert.That(Ids(_db.Orders.WhereQueryString("customer.isVip:gte(true)")),
+            Is.EqualTo(orders.Where(o => o.Customer.IsVip).Select(o => o.Id).Order()).And.Not.Empty);
+
+        var first = orders.Min(o => o.CreatedAt).ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.That(Ids(_db.Orders.WhereQueryString($"createdAt:gt({first})")),
+            Is.EqualTo(orders.Where(o => o.CreatedAt > orders.Min(x => x.CreatedAt)).Select(o => o.Id).Order()).And.Not.Empty);
+    }
+
+    [Test]
     public void Nested_any_and_aggregates_translate()
     {
         Assert.That(Ids(_db.Orders.WhereQueryString("items:any(price:gt(500))")), Is.EqualTo(new[] { 3 }));

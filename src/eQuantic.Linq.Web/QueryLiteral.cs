@@ -38,6 +38,16 @@ internal static class QueryLiteral
         bool b => b ? "true" : "false",
         string s => Quote(s),
         Enum e => Quote(e.ToString()),
+        // Every digit, and the instant in UTC: a "+02:00" would reach the server as a space unless it were escaped.
+        DateTime { Kind: DateTimeKind.Local } local => Quote(local.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)),
+        DateTime date => Quote(date.ToString("O", CultureInfo.InvariantCulture)),
+        DateTimeOffset date => Quote(date.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)),
+#if NET8_0_OR_GREATER
+        DateOnly date => Quote(date.ToString("O", CultureInfo.InvariantCulture)),
+        TimeOnly time => Quote(time.ToString("O", CultureInfo.InvariantCulture)),
+#endif
+        double number => Quote(number.ToString("R", CultureInfo.InvariantCulture)),
+        float number => Quote(number.ToString("R", CultureInfo.InvariantCulture)),
         IFormattable f => Quote(f.ToString(null, CultureInfo.InvariantCulture)),
         _ => Quote(value.ToString() ?? string.Empty),
     };

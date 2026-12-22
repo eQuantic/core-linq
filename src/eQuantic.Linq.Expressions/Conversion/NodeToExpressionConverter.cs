@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -70,6 +69,12 @@ internal sealed class NodeToExpressionConverter
 
             var body = Visit(model.Body, expected: null);
             return Expression.Lambda(body, parameters);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            // An operator the type does not have, a null for a value that cannot be missing: the document is at fault,
+            // and it is told apart from a failure of the application's own.
+            throw new ExpressionSerializationException($"The model is not a valid expression over '{rootType}': {exception.Message}", exception);
         }
         finally
         {
@@ -273,32 +278,18 @@ internal sealed class NodeToExpressionConverter
 
         try
         {
-            if (underlying.IsEnum)
-            {
-                return value is string enumName
-                    ? Enum.Parse(underlying, enumName, ignoreCase: true)
-                    : Enum.ToObject(underlying, value);
-            }
-
             if (value is string text)
             {
-                if (underlying == typeof(Guid))
+                if (TextValues.Read(text, underlying, _options.FormatProvider) is { } read)
                 {
-                    return Guid.Parse(text);
-                }
-
-                if (underlying == typeof(TimeSpan))
-                {
-                    return TimeSpan.Parse(text, _options.FormatProvider);
-                }
-
-                if (underlying == typeof(DateTimeOffset))
-                {
-                    return DateTimeOffset.Parse(text, _options.FormatProvider, DateTimeStyles.RoundtripKind);
+                    return read;
                 }
             }
-
-            if (value is IConvertible)
+            else if (underlying.IsEnum)
+            {
+                return Enum.ToObject(underlying, value);
+            }
+            else if (value is IConvertible)
             {
                 return System.Convert.ChangeType(value, underlying, _options.FormatProvider);
             }
@@ -495,7 +486,8 @@ internal sealed class NodeToExpressionConverter
         var method = node.Method is null ? null : ResolveMethod(node.Method);
         var conversion = node.Conversion is null ? null : VisitLambda(node.Conversion, null);
 
-        return Expression.MakeBinary(node.NodeType, left, right, node.LiftToNull, method, conversion);
+        return (method is null ? OrderedComparison.Build(node.NodeType, left, right) : null)
+               ?? Expression.MakeBinary(node.NodeType, left, right, node.LiftToNull, method, conversion);
     }
 
     private static Type? OperandExpectation(ExpressionType nodeType, Type siblingType, bool isRight) =>
