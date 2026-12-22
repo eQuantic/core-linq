@@ -37,7 +37,7 @@ internal static class ProjectionBuilder
 
                 foreach (var name in names)
                 {
-                    var found = MemberResolver.FindOnType(target, name, kind: null);
+                    var found = MemberResolver.FindOnType(target, name);
                     if (found is null)
                     {
                         continue;

@@ -93,7 +93,7 @@ internal sealed class CastRewriter : ExpressionVisitor
         {
             foreach (var candidateName in CandidateNames(node.Member, pair?.ColumnFallback != false))
             {
-                var found = MemberResolver.FindOnType(target.Type, candidateName, kind: null);
+                var found = MemberResolver.FindOnType(target.Type, candidateName);
                 if (found is not null)
                 {
                     return Expression.MakeMemberAccess(target, found);

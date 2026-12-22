@@ -25,6 +25,7 @@ public static class QueryFilter
         {
             Parameters = [new ParameterNode { Name = options.RootParameterName }],
             Body = body,
+            Reach = options.Reach,
         };
     }
 

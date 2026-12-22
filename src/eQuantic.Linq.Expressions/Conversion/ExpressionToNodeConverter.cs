@@ -846,7 +846,7 @@ internal sealed class ExpressionToNodeConverter
         var omitOwner = Minimal
                         && indexParameters is null
                         && contextType is not null
-                        && MemberResolver.FindOnType(contextType, member.Name, kind: null) is { } found
+                        && MemberResolver.FindOnType(contextType, member.Name) is { } found
                         && MemberResolver.SameMember(found, member);
 
         return new MemberRef

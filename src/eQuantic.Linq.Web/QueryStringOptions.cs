@@ -31,7 +31,47 @@ public sealed class QueryStringOptions
     /// Serializer used to materialize parsed models into expressions. Supply a customized instance
     /// to harden type resolution (strict mode) or tune inference. Defaults to <see cref="ExpressionSerializer.Default"/>.
     /// </summary>
-    public ExpressionSerializer Serializer { get; set; } = ExpressionSerializer.Default;
+    public ExpressionSerializer Serializer
+    {
+        get => _serializer;
+        set
+        {
+            _serializer = value ?? throw new ArgumentNullException(nameof(value));
+            _filterCache.Clear();
+        }
+    }
+
+    private ExpressionSerializer _serializer = ExpressionSerializer.Default;
+
+    /// <summary>
+    /// What a query string may name, whichever serializer is configured: public members and methods that only compute,
+    /// by default (<see cref="ExpressionReach.Computing"/>). Anything else answers as something that does not exist.
+    /// </summary>
+    public ExpressionReach Reach
+    {
+        get => _reach;
+        set
+        {
+            _reach = value ?? throw new ArgumentNullException(nameof(value));
+            _filterCache.Clear();
+        }
+    }
+
+    private ExpressionReach _reach = ExpressionReach.Computing;
+
+    /// <summary>
+    /// Lets query strings call methods of the host's own, for instance
+    /// <c>AllowMethods(typeof(Order), nameof(Order.IsLate))</c>. The extension methods of a class listed in
+    /// <see cref="ExpressionSerializerOptions.ExtensionMethodTypes"/> need no other permission.
+    /// </summary>
+    /// <param name="type">Type that declares the methods, or inherits them.</param>
+    /// <param name="methods">Names of public methods, as they are declared; every overload is allowed.</param>
+    /// <exception cref="ArgumentException"><paramref name="type"/> has no public method with one of the names.</exception>
+    public QueryStringOptions AllowMethods(Type type, params string[] methods)
+    {
+        Reach = Reach.Allow(type, methods);
+        return this;
+    }
 
     /// <summary>
     /// Hardens these options for untrusted callers: swaps the serializer for

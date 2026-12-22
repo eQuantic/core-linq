@@ -49,6 +49,19 @@ public sealed class ExpressionSerializerOptions
     /// </summary>
     public Func<System.Reflection.MethodInfo, bool>? MethodFilter { get; set; }
 
+    /// <summary>
+    /// Rebuilds expressions over public members, methods and constructors only: one that is not public answers as one
+    /// that does not exist. Disabled by default, since a lambda written inside a class may use what the class hides.
+    /// </summary>
+    public bool PublicOnly { get; set; }
+
+    /// <summary>
+    /// Accepts loops, jumps, assignments to a member or an element, and calls that change a framework collection
+    /// (<c>Add</c>, <c>Remove</c>, <c>Clear</c>). Enabled by default. Without it, a payload still assigns the variables
+    /// it declares and fills the collections it creates.
+    /// </summary>
+    public bool AllowStatements { get; set; } = true;
+
     /// <summary>Format provider used to coerce string constants into member types (dates, decimals…). Defaults to invariant.</summary>
     public IFormatProvider FormatProvider { get; set; } = System.Globalization.CultureInfo.InvariantCulture;
 }

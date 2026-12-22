@@ -22,9 +22,9 @@ public sealed class ExpressionSerializer
 
     /// <summary>
     /// Creates a serializer hardened for untrusted payloads: strict type resolution limited to the
-    /// given contracts, a conservative method allowlist (LINQ operators, <c>string</c>/<c>Math</c>,
-    /// primitives and the contracts themselves), tight anonymous-shape limits and reduced
-    /// depth/node budgets.
+    /// given contracts, public members only, a conservative method allowlist (LINQ operators,
+    /// <c>string</c>/<c>Math</c>, primitives and the public methods of the contracts themselves), no
+    /// loops or assignments, tight anonymous-shape limits and reduced depth/node budgets.
     /// </summary>
     /// <param name="knownTypes">Contract types payloads may reference.</param>
     public static ExpressionSerializer CreateSecure(params Type[] knownTypes) =>
@@ -58,29 +58,24 @@ public sealed class ExpressionSerializer
             TypeResolver = new Resolution.DefaultTypeResolver(resolution),
             MaxDepth = 256,
             MaxNodes = 10_000,
+            PublicOnly = true,
+            AllowStatements = false,
             MethodFilter = method =>
             {
                 var declaring = method.DeclaringType;
-                if (declaring is null)
+                if (declaring is null || method.Name == nameof(GetType))
                 {
                     return false;
                 }
 
                 return declaring == typeof(Queryable)
                        || declaring == typeof(Enumerable)
-                       || declaring == typeof(string)
                        || declaring == typeof(Math)
                        || declaring == typeof(object)
                        || declaring.IsPrimitive
-                       || declaring.IsEnum
-                       || declaring == typeof(decimal)
-                       || declaring == typeof(DateTime)
-                       || declaring == typeof(DateTimeOffset)
-                       || declaring == typeof(TimeSpan)
-                       || declaring == typeof(Guid)
+                       || Resolution.ComputingMethods.IsScalar(declaring)
                        || contracts.Contains(declaring)
-                       || (declaring.IsGenericType && declaring.Namespace == "System.Collections.Generic")
-                       || (declaring.IsGenericType && declaring.GetGenericTypeDefinition() == typeof(Nullable<>));
+                       || (declaring.IsGenericType && declaring.Namespace == "System.Collections.Generic");
             },
         };
 
@@ -251,7 +246,7 @@ public sealed class ExpressionSerializer
             throw new ArgumentNullException(nameof(model));
         }
 
-        return new NodeToExpressionConverter(Options, JsonOptions).ConvertModel(model, rootType);
+        return new NodeToExpressionConverter(Options, JsonOptions, model.Reach).ConvertModel(model, rootType);
     }
 
     /// <summary>Rebuilds a strongly typed lambda from a root-anchored model.</summary>

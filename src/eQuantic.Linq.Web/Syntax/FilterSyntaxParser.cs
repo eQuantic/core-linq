@@ -207,6 +207,11 @@ internal static class FilterSyntaxParser
     /// <summary>Parses a navigation path (with optional method/aggregate segments) over the given parameter.</summary>
     public static ExpressionNode ParsePath(SyntaxReader reader, string parameterName, int depth)
     {
+        if (depth > MaxNestingDepth)
+        {
+            throw reader.Error($"path nesting exceeds the maximum depth of {MaxNestingDepth}");
+        }
+
         ExpressionNode current = new ParameterNode { Name = parameterName };
 
         while (true)

@@ -19,15 +19,20 @@ namespace eQuantic.Linq.Expressions.Conversion;
 internal sealed class NodeToExpressionConverter
 {
     private readonly ExpressionSerializerOptions _options;
+    private readonly ExpressionReach? _reach;
+    private readonly bool _publicOnly;
     private readonly ITypeResolver _resolver;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly Dictionary<int, ParameterExpression> _parametersById = [];
     private readonly List<Dictionary<string, ParameterExpression>> _scopes = [];
     private readonly Dictionary<int, LabelTarget> _labels = [];
 
-    public NodeToExpressionConverter(ExpressionSerializerOptions options, JsonSerializerOptions jsonOptions)
+    public NodeToExpressionConverter(
+        ExpressionSerializerOptions options, JsonSerializerOptions jsonOptions, ExpressionReach? reach = null)
     {
         _options = options;
+        _reach = reach;
+        _publicOnly = options.PublicOnly || reach is not null;
         _resolver = options.TypeResolver;
         _jsonOptions = jsonOptions;
     }
@@ -486,7 +491,8 @@ internal sealed class NodeToExpressionConverter
             right = Visit(rightNode, rightNeedsContext ? OperandExpectation(node.NodeType, left.Type, isRight: true) : null);
         }
 
-        var method = node.Method is null ? null : Approve(MemberResolver.ResolveMethod(node.Method, _resolver));
+        RequireNoAssignment(node.NodeType, left);
+        var method = node.Method is null ? null : ResolveMethod(node.Method);
         var conversion = node.Conversion is null ? null : VisitLambda(node.Conversion, null);
 
         return Expression.MakeBinary(node.NodeType, left, right, node.LiftToNull, method, conversion);
@@ -506,7 +512,12 @@ internal sealed class NodeToExpressionConverter
             : node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
                 ? Meaningful(expected)
                 : null;
-        var method = node.Method is null ? null : Approve(MemberResolver.ResolveMethod(node.Method, _resolver));
+        var method = node.Method is null ? null : ResolveMethod(node.Method);
+
+        if (operand is not null)
+        {
+            RequireNoAssignment(node.NodeType, operand);
+        }
 
         if (node.NodeType == ExpressionType.Throw)
         {
@@ -533,7 +544,7 @@ internal sealed class NodeToExpressionConverter
         // Fully explicit reference: resolve directly, then decode arguments against the real signature.
         if (node.Method.DeclaringType is not null && node.Method.ParameterTypes is not null)
         {
-            var method = Approve(MemberResolver.ResolveMethod(node.Method, _resolver));
+            var method = Called(ResolveMethod(node.Method));
             var instance = node.Object is null ? null : Visit(node.Object, null);
             var arguments = DecodeArguments(node.Arguments, method.GetParameters(), 0);
             return Expression.Call(instance, method, arguments);
@@ -574,7 +585,7 @@ internal sealed class NodeToExpressionConverter
             if (TryBindCandidate(candidate, shifted, instance, argumentNodes, explicitGenerics, out var method, out var arguments))
             {
                 var callInstance = shifted || method.IsStatic ? null : instance;
-                return Expression.Call(callInstance, Approve(method), arguments);
+                return Expression.Call(callInstance, Called(Approve(method)), arguments);
             }
         }
 
@@ -589,6 +600,11 @@ internal sealed class NodeToExpressionConverter
         {
             foreach (var method in ReflectionCache.MethodsNamed(declaringType, name))
             {
+                if (!Reaches(method))
+                {
+                    continue;
+                }
+
                 yield return (method, Shifted: false);
 
                 // Static holder + instance-style payload → extension call shape.
@@ -609,7 +625,7 @@ internal sealed class NodeToExpressionConverter
 
         foreach (var method in ReflectionCache.MethodsNamed(instance.Type, name))
         {
-            if (!method.IsStatic)
+            if (!method.IsStatic && Reaches(method))
             {
                 yield return (method, Shifted: false);
             }
@@ -619,7 +635,7 @@ internal sealed class NodeToExpressionConverter
         {
             foreach (var method in ReflectionCache.MethodsNamed(holder, name))
             {
-                if (method.IsStatic && method.IsPublic)
+                if (method.IsStatic && method.IsPublic && Reaches(method))
                 {
                     yield return (method, Shifted: true);
                 }
@@ -922,7 +938,8 @@ internal sealed class NodeToExpressionConverter
                 $"Static member '{node.Member.Name}' requires an explicit declaring type.");
         }
 
-        var member = MemberResolver.ResolveMember(node.Member, _resolver, instance?.Type);
+        var member = MemberResolver.ResolveMember(
+            node.Member, _resolver, instance?.Type, instance is null ? MemberUse.ReadStatic : MemberUse.ReadInstance, _publicOnly);
         return Expression.MakeMemberAccess(instance, member);
     }
 
@@ -957,11 +974,16 @@ internal sealed class NodeToExpressionConverter
         MemberInfo[]? members = null;
         if (node.Members is { Count: > 0 })
         {
-            members = node.Members.Select(m => MemberResolver.ResolveMember(m, _resolver, type)).ToArray();
+            members = node.Members.Select(m => MemberResolver.ResolveMember(m, _resolver, type, publicOnly: _publicOnly)).ToArray();
         }
 
         if (node.Arguments is null or { Count: 0 } && node.Constructor is null)
         {
+            if (_publicOnly && !type.IsValueType && type.GetConstructor(Type.EmptyTypes) is null)
+            {
+                throw new TypeResolutionException($"No constructor of '{type}' matches the supplied arguments.");
+            }
+
             return Expression.New(type);
         }
 
@@ -970,7 +992,7 @@ internal sealed class NodeToExpressionConverter
 
         if (node.Constructor?.ParameterTypes is not null)
         {
-            constructor = MemberResolver.ResolveConstructor(node.Constructor, type, _resolver);
+            constructor = MemberResolver.ResolveConstructor(node.Constructor, type, _resolver, _publicOnly);
             arguments = DecodeArguments(node.Arguments, constructor.GetParameters(), 0);
         }
         else if (!TryBindConstructor(type, node.Arguments ?? [], out constructor!, out arguments!))
@@ -999,6 +1021,7 @@ internal sealed class NodeToExpressionConverter
         }
 
         var candidates = type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(c => c.IsPublic || !_publicOnly)
             .OrderBy(c => c.GetParameters().Length)
             .ThenBy(c => c.ToString(), StringComparer.Ordinal);
 
@@ -1069,7 +1092,7 @@ internal sealed class NodeToExpressionConverter
 
     private MemberBinding VisitBinding(MemberBindingNode node, Type contextType)
     {
-        var member = MemberResolver.ResolveMember(node.Member, _resolver, contextType);
+        var member = MemberResolver.ResolveMember(node.Member, _resolver, contextType, MemberUse.Bind, _publicOnly);
         var memberType = member is PropertyInfo property ? property.PropertyType : ((FieldInfo)member).FieldType;
 
         return node switch
@@ -1089,7 +1112,7 @@ internal sealed class NodeToExpressionConverter
     {
         if (node.AddMethod is { DeclaringType: not null, ParameterTypes: not null })
         {
-            var addMethod = Approve(MemberResolver.ResolveMethod(node.AddMethod, _resolver));
+            var addMethod = ResolveMethod(node.AddMethod);
             var arguments = DecodeArguments(node.Arguments, addMethod.GetParameters(), 0);
             return Expression.ElementInit(addMethod, arguments);
         }
@@ -1100,6 +1123,7 @@ internal sealed class NodeToExpressionConverter
         {
             if (!string.Equals(candidate.Name, name, StringComparison.Ordinal)
                 || candidate.IsStatic
+                || !Reaches(candidate)
                 || candidate.GetParameters().Length != node.Arguments.Count)
             {
                 continue;
@@ -1164,7 +1188,8 @@ internal sealed class NodeToExpressionConverter
             return Expression.ArrayAccess(instance, arguments);
         }
 
-        var indexer = (PropertyInfo)MemberResolver.ResolveMember(node.Indexer, _resolver, instance.Type);
+        var indexer = (PropertyInfo)MemberResolver.ResolveMember(
+            node.Indexer, _resolver, instance.Type, MemberUse.Index, _publicOnly);
         var indexParameters = indexer.GetIndexParameters();
         var indexArguments = new Expression[node.Arguments.Count];
         for (var i = 0; i < indexArguments.Length; i++)
@@ -1205,7 +1230,7 @@ internal sealed class NodeToExpressionConverter
                 c.TestValues.Select(v => Visit(v, switchValue.Type)).ToArray()))
             .ToArray();
         var defaultBody = node.DefaultBody is null ? null : Visit(node.DefaultBody, null);
-        var comparison = node.Comparison is null ? null : Approve(MemberResolver.ResolveMethod(node.Comparison, _resolver));
+        var comparison = node.Comparison is null ? null : ResolveMethod(node.Comparison);
         var type = node.Type is null ? null : Resolve(node.Type);
 
         return Expression.Switch(type, switchValue, defaultBody, comparison, cases);
@@ -1243,6 +1268,7 @@ internal sealed class NodeToExpressionConverter
 
     private Expression VisitLoop(LoopNode node)
     {
+        RequireStatements("a loop");
         var body = Visit(RequireBody(node.Body, "loop body"), null);
         var breakLabel = node.BreakLabel is null ? null : LabelOf(node.BreakLabel);
         var continueLabel = node.ContinueLabel is null ? null : LabelOf(node.ContinueLabel);
@@ -1259,6 +1285,7 @@ internal sealed class NodeToExpressionConverter
 
     private Expression VisitGoto(GotoNode node)
     {
+        RequireStatements("a jump");
         var target = LabelOf(node.Target);
         var value = node.Value is null ? null : Visit(node.Value, target.Type == typeof(void) ? null : target.Type);
         var type = node.Type is null ? typeof(void) : Resolve(node.Type);
@@ -1332,6 +1359,60 @@ internal sealed class NodeToExpressionConverter
         return label;
     }
 
+
+    private MethodInfo ResolveMethod(MethodRef reference) => Approve(MemberResolver.ResolveMethod(reference, _resolver, Reaches));
+
+    /// <summary>Whether the document may name the method at all; outside it, the method answers as one that does not exist.</summary>
+    private bool Reaches(MethodInfo method)
+    {
+        if (_publicOnly && !method.IsPublic)
+        {
+            return false;
+        }
+
+        // The operators of a holder the host configured are the host's own choice.
+        return _reach is null
+               || _reach.Has(method)
+               || (method.IsStatic && method.DeclaringType is { } holder && holder != typeof(Enumerable) && holder != typeof(Queryable)
+                   && _options.ExtensionMethodTypes.Contains(holder));
+    }
+
+    private MethodInfo Called(MethodInfo method)
+    {
+        if (!_options.AllowStatements && ComputingMethods.ChangesACollection(method))
+        {
+            RequireStatements($"a call to '{method.DeclaringType}.{method.Name}'");
+        }
+
+        return method;
+    }
+
+    // A variable the payload itself declares is its own to assign.
+    private void RequireNoAssignment(ExpressionType operation, Expression target)
+    {
+        if (target is not ParameterExpression && IsAssignment(operation))
+        {
+            RequireStatements($"an assignment ({operation}) to a member or an element");
+        }
+    }
+
+    private static bool IsAssignment(ExpressionType operation) => operation is
+        ExpressionType.Assign or ExpressionType.AddAssign or ExpressionType.AddAssignChecked or ExpressionType.AndAssign
+        or ExpressionType.DivideAssign or ExpressionType.ExclusiveOrAssign or ExpressionType.LeftShiftAssign
+        or ExpressionType.ModuloAssign or ExpressionType.MultiplyAssign or ExpressionType.MultiplyAssignChecked
+        or ExpressionType.OrAssign or ExpressionType.PowerAssign or ExpressionType.RightShiftAssign
+        or ExpressionType.SubtractAssign or ExpressionType.SubtractAssignChecked
+        or ExpressionType.PreIncrementAssign or ExpressionType.PreDecrementAssign
+        or ExpressionType.PostIncrementAssign or ExpressionType.PostDecrementAssign;
+
+    private void RequireStatements(string what)
+    {
+        if (!_options.AllowStatements)
+        {
+            throw new ExpressionSerializationException(
+                $"The payload has {what}, which {nameof(ExpressionSerializerOptions)}.{nameof(ExpressionSerializerOptions.AllowStatements)} refuses.");
+        }
+    }
 
     /// <summary>Applies the configured <see cref="ExpressionSerializerOptions.MethodFilter"/> gate.</summary>
     private MethodInfo Approve(MethodInfo method)

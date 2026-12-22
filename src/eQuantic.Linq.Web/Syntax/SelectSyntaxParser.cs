@@ -71,6 +71,7 @@ internal static class SelectSyntaxParser
             {
                 Parameters = [new ParameterNode { Name = options.RootParameterName }],
                 Body = node,
+                Reach = options.Reach,
             };
             var lambda = serializer.ToLambda(probe, rootType);
 
@@ -90,6 +91,7 @@ internal static class SelectSyntaxParser
                 Arguments = arguments,
                 Members = members,
             },
+            Reach = options.Reach,
         };
 
         return serializer.ToLambda(projection, rootType);

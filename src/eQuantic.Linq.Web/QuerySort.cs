@@ -66,6 +66,7 @@ public sealed class QuerySort<T>
             {
                 Parameters = [new ParameterNode { Name = options.RootParameterName }],
                 Body = node,
+                Reach = options.Reach,
             };
 
             sorts.Add(new QuerySort<T>(pathText, direction, options.Serializer.ToLambda(model, typeof(T))));
