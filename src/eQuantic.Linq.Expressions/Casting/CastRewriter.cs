@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using eQuantic.Linq.Expressions.Resolution;
+using eQuantic.Linq.Expressions.Rewriting;
 using eQuantic.Linq.Expressions.Runtime;
 
 namespace eQuantic.Linq.Expressions.Casting;

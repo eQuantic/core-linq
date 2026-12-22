@@ -111,7 +111,7 @@ public sealed class ExpressionSerializer
             throw new ArgumentNullException(nameof(expression));
         }
 
-        var prepared = Options.EnablePartialEvaluation ? PartialEvaluator.Eval(expression) : expression;
+        var prepared = Options.EnablePartialEvaluation ? PartialEvaluator.Eval(expression) : SpanRewriter.Rewrite(expression);
         return new ExpressionToNodeConverter(Options).Convert(prepared);
     }
 
@@ -234,9 +234,9 @@ public sealed class ExpressionSerializer
             throw new ExpressionSerializationException("Root-anchored models require at least one lambda parameter.");
         }
 
-        var prepared = Options.EnablePartialEvaluation
-            ? (LambdaExpression)PartialEvaluator.Eval(lambda)
-            : lambda;
+        var prepared = (LambdaExpression)(Options.EnablePartialEvaluation
+            ? PartialEvaluator.Eval(lambda)
+            : SpanRewriter.Rewrite(lambda));
 
         new ExpressionToNodeConverter(Options, typeInfo).FillModel(model, prepared, rootType);
     }

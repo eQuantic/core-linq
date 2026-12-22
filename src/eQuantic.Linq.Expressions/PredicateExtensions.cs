@@ -1,5 +1,5 @@
 using System.Linq.Expressions;
-using eQuantic.Linq.Expressions.Casting;
+using eQuantic.Linq.Expressions.Rewriting;
 
 namespace eQuantic.Linq.Expressions;
 
@@ -50,12 +50,13 @@ public static class PredicateExtensions
     /// <param name="merge">Body combiner (e.g. <see cref="Expression.AndAlso(Expression, Expression)"/>).</param>
     public static Expression<T> Compose<T>(this Expression<T> first, Expression<T> second, Func<Expression, Expression, Expression> merge)
     {
-        var secondBody = second.Body;
+        // All at once: the two lambdas may declare the same parameters in another order.
+        var rebound = new Dictionary<ParameterExpression, Expression>();
         for (var i = 0; i < first.Parameters.Count; i++)
         {
-            secondBody = ParameterReplacer.Replace(secondBody, second.Parameters[i], first.Parameters[i]);
+            rebound[second.Parameters[i]] = first.Parameters[i];
         }
 
-        return Expression.Lambda<T>(merge(first.Body, secondBody), first.Parameters);
+        return Expression.Lambda<T>(merge(first.Body, ParameterReplacer.Replace(second.Body, rebound)), first.Parameters);
     }
 }
