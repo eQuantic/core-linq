@@ -13,8 +13,11 @@ internal abstract class ScopedExpressionVisitor : ExpressionVisitor
     /// <summary>A parameter read that no enclosing node of the expression declares.</summary>
     protected abstract Expression VisitFree(ParameterExpression node);
 
+    /// <summary>Whether an enclosing node of the expression declares the parameter, at the point being visited.</summary>
+    protected bool IsDeclared(ParameterExpression parameter) => _bound.Contains(parameter);
+
     protected sealed override Expression VisitParameter(ParameterExpression node) =>
-        _bound.Contains(node) ? node : VisitFree(node);
+        IsDeclared(node) ? node : VisitFree(node);
 
     protected override Expression VisitLambda<T>(Expression<T> node) =>
         Bound(node.Parameters, () => node.Update(Visit(node.Body)!, node.Parameters));
