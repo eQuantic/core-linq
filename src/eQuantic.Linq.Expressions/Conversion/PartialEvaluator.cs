@@ -21,7 +21,7 @@ internal static class PartialEvaluator
     /// <param name="keep">Tells an expression that stays as it is written, with everything around it that needs its value.</param>
     public static Expression Eval(Expression expression, Func<Expression, bool>? keep = null)
     {
-        expression = SpanRewriter.Rewrite(expression, evaluatedNext: true);
+        expression = SpanRewriter.Rewrite(expression, evaluatedNext: source => KnownBeforeAnyRow.Is(source, keep));
         while (true)
         {
             var evaluator = new SubtreeEvaluator(new Nominator(keep).Nominate(expression), keep);

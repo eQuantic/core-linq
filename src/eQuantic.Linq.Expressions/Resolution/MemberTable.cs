@@ -21,6 +21,9 @@ internal enum MemberUse
 
     /// <summary>To set it while an object is being built.</summary>
     Bind,
+
+    /// <summary>To fill what it already holds while an object is being built, which only reads it.</summary>
+    BindInside,
 }
 
 /// <summary>
@@ -174,7 +177,8 @@ internal sealed class MemberTable
             else
             {
                 var field = (FieldInfo)member;
-                _readable = _writable = field.IsPublic;
+                _readable = field.IsPublic;
+                _writable = field.IsPublic && !field.IsInitOnly && !field.IsLiteral;
                 _static = field.IsStatic;
             }
         }
@@ -192,7 +196,8 @@ internal sealed class MemberTable
             MemberUse.ReadInstance => !_static && !_indexer && (!publicOnly || _readable),
             MemberUse.ReadStatic => _static && !_indexer && (!publicOnly || _readable),
             MemberUse.Index => _indexer && (!publicOnly || _readable),
-            MemberUse.Bind => !_static && !_indexer && (!publicOnly || Visible),
+            MemberUse.Bind => !_static && !_indexer && (!publicOnly || _writable),
+            MemberUse.BindInside => !_static && !_indexer && (!publicOnly || _readable),
             _ => !publicOnly || Visible,
         };
     }

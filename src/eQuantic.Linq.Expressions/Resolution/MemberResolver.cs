@@ -29,6 +29,7 @@ internal static class MemberResolver
         var key = BuildSignatureKey(declaringType, reference.Name, genericArguments, parameterTypes);
         var method = ReflectionCache.GetOrResolveMethod(
             key,
+            reference.Name,
             () => FindMethod(declaringType, reference.Name, genericArguments, parameterTypes));
 
         return method is not null && (reaches is null || reaches(method))

@@ -130,6 +130,15 @@ public class NullGuardShapeTests
         Answers(x => string.IsNullOrEmpty(x.Parent!.Name), full: false, empty: true);
         Answers(x => "Bianca".StartsWith(x.Parent!.Name!), full: true, empty: false);
         Answers(x => "Bia".Equals(x.Parent!.Name), full: true, empty: false);
+        Answers(x => "a-b".Replace(x.Parent!.Name!, "") == "a-b", full: true, empty: false);
+    }
+
+    [Test]
+    public void Text_that_takes_a_null_is_given_it()
+    {
+        Answers(x => x.Age.ToString().Replace("0", null) == "3", full: true, empty: false);
+        Answers(x => "a-b".Replace("-", x.Name) == "ab", full: false, empty: true);
+        Answers(x => "a b".Split(x.Name).Length == 1, full: true, empty: true);
     }
 
     [Test]

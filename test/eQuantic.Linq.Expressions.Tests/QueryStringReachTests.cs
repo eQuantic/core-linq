@@ -187,6 +187,23 @@ public class QueryStringReachTests
     }
 
     [Test]
+    public void A_bound_sort_is_resolved_by_the_options_of_the_host()
+    {
+        Assert.That(QuerySortCollection<Account>.TryParse("isLate():desc,name", null, out var sorts), Is.True);
+        Assert.Throws<TypeResolutionException>(() => sorts!.ToSorts());
+        Assert.Throws<TypeResolutionException>(() => _ = sorts![0].KeySelector);
+
+        foreach (var host in Hosts.Values)
+        {
+            var resolved = sorts!.ToSorts(host().AllowMethods(typeof(Account), nameof(Account.IsLate)));
+            Assert.That(resolved.Select(sort => (sort.Path, sort.Direction)),
+                Is.EqualTo(new[] { ("isLate()", SortDirection.Descending), ("name", SortDirection.Ascending) }));
+            Assert.That(resolved[0].KeySelector.Compile().DynamicInvoke(new Account { Total = 20m }), Is.True);
+            Assert.Throws<TypeResolutionException>(() => sorts!.ToSorts(host()));
+        }
+    }
+
+    [Test]
     public void Allowing_what_is_not_there_is_refused_at_once()
     {
         var options = new QueryStringOptions();

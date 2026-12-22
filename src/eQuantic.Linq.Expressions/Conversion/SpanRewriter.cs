@@ -1,6 +1,5 @@
 using System.Linq.Expressions;
 using System.Reflection;
-using eQuantic.Linq.Expressions.Rewriting;
 
 namespace eQuantic.Linq.Expressions.Conversion;
 
@@ -17,9 +16,9 @@ internal sealed class SpanRewriter : ExpressionVisitor
             .Where(method => method.Name is nameof(Enumerable.Contains) or nameof(Enumerable.SequenceEqual)),
     ];
 
-    private readonly bool _evaluatedNext;
+    private readonly Func<Expression, bool>? _evaluatedNext;
 
-    private SpanRewriter(bool evaluatedNext)
+    private SpanRewriter(Func<Expression, bool>? evaluatedNext)
     {
         _evaluatedNext = evaluatedNext;
     }
@@ -27,10 +26,10 @@ internal sealed class SpanRewriter : ExpressionVisitor
     /// <summary>Rewrites every span operator that has a sequence one.</summary>
     /// <param name="expression">Expression to rewrite.</param>
     /// <param name="evaluatedNext">
-    /// Whether what reads no parameter is evaluated right after. An array that is null is an empty span, and an error to
-    /// the sequence operator, so one that is known by then is written as the empty array it stood for.
+    /// Tells an array that is evaluated right after. One that is null is an empty span, and an error to the sequence
+    /// operator, so it is written as the empty array it stood for. Any other array stays as it is.
     /// </param>
-    public static Expression Rewrite(Expression expression, bool evaluatedNext = false) =>
+    public static Expression Rewrite(Expression expression, Func<Expression, bool>? evaluatedNext = null) =>
         new SpanRewriter(evaluatedNext).Visit(expression)!;
 
     // A node of another library is opened only when it can be: the converter says what it does with the others.
@@ -104,7 +103,7 @@ internal sealed class SpanRewriter : ExpressionVisitor
             return null;
         }
 
-        return _evaluatedNext && source is not NewArrayExpression && source.Type.IsArray && !ParameterFinder.Reads(source)
+        return source is not NewArrayExpression && source.Type.IsArray && _evaluatedNext?.Invoke(source) == true
             ? Expression.Coalesce(source, Expression.Constant(Array.CreateInstance(source.Type.GetElementType()!, 0), source.Type))
             : source;
     }

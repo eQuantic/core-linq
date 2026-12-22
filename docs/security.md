@@ -28,7 +28,7 @@ This flips every lever at once:
 | Lever | Default serializer | `CreateSecure` |
 |-------|-------------------|----------------|
 | Type resolution | any loadable type | **Strict**: aliases + safe BCL primitives + your contract types only |
-| Members | any, private ones included | **public** properties, fields and constructors (`PublicOnly`) |
+| Members | any, private ones included | **public** properties, fields and constructors, set only through a public setter (`PublicOnly`) |
 | Method binding | any resolvable method | **allow-list** of public methods: `Queryable`/`Enumerable`/`string`/`Math`/date-time/`Guid`/enums/collections/your contracts, never `GetType` |
 | Statements | loops, jumps, assignments | **refused**, with calls that change a collection (`AllowStatements = false`). A payload still assigns the variables it declares and fills the collections it creates |
 | `MaxDepth` / `MaxNodes` | 1024 / 100 000 | 256 / 10 000 |
@@ -61,9 +61,11 @@ running it over a collection in memory.
 Out of the box, a query string names **public members** and calls **methods that only compute**
 ([the list](query-string-syntax.md#aggregates--method-segments)), whichever serializer the options carry. Anything else
 answers exactly as a name that does not exist. The rule travels with the parsed model (`ExpressionModel.Reach`), so it
-holds for a filter, a sort, a projection, a `QueryFilterCollection` and a `QueryStringSpecification` alike.
+holds for a filter, a sort, a projection, a `QueryFilterCollection`, a `QuerySortCollection` and a `QueryStringSpecification` alike.
 
 - `options.AllowMethods(typeof(Order), nameof(Order.IsLate))` adds methods of your own.
+- A bound `QueryFilterCollection` or `QuerySortCollection` was read with no options at hand: pass yours to
+  `ToPredicate(options)` and `ToSorts(options)`.
 - `options.Reach` replaces the rule, for instance with `ExpressionReach.Computing.Allow(…)` shared by several options.
 
 The rule stays in the process. A model you write to JSON and read elsewhere is a payload like any other there: read it

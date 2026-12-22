@@ -180,6 +180,21 @@ public class RewritingTests
     }
 
     [Test]
+    public void An_array_only_the_store_has_is_searched_as_it_is_written()
+    {
+        int[] ids = [1, 2];
+        int[]? none = null;
+        static bool Keep(Expression node) => node is MethodCallExpression call && call.Method.DeclaringType == typeof(Store);
+
+        var kept = (MethodCallExpression)Of(x => Store.Constant(ids).Contains(x.Id)).EvaluateValues(Keep).Body;
+        Assert.That(kept.Method.DeclaringType, Is.EqualTo(typeof(Enumerable)));
+        Assert.That(kept.Arguments[0], Is.InstanceOf<MethodCallExpression>(), kept.ToString());
+
+        var known = (MethodCallExpression)Of(x => none!.Contains(x.Id)).EvaluateValues(Keep).Body;
+        Assert.That(((ConstantExpression)known.Arguments[0]).Value, Is.Empty, "a null array is still an empty span");
+    }
+
+    [Test]
     public void Spans_alone_keep_the_variable()
     {
         int[] ids = [1, 2];

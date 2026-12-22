@@ -1,3 +1,5 @@
+using eQuantic.Linq.Expressions;
+
 namespace eQuantic.Linq.Web;
 
 /// <summary>
@@ -17,6 +19,15 @@ public class QuerySortCollection<TEntity> : List<QuerySort<TEntity>>
     public QuerySortCollection(IEnumerable<QuerySort<TEntity>> collection) : base(collection)
     {
     }
+
+    /// <summary>
+    /// The sorts with their paths resolved by the given options, which is where a method allowed with
+    /// <see cref="QueryStringOptions.AllowMethods"/> is reached: binding reads the text with no options at hand.
+    /// </summary>
+    /// <param name="options">Query-string options; defaults apply when omitted.</param>
+    /// <exception cref="ExpressionSerializationException">A path names something that does not exist, or that the options do not allow.</exception>
+    public IReadOnlyList<QuerySort<TEntity>> ToSorts(QueryStringOptions? options = null) =>
+        this.Select(sort => sort.With(options ?? QueryStringOptions.Default)).ToList();
 
     /// <summary>Parses a single query-string value (the binding contract for both pipelines).</summary>
     /// <param name="value">Raw ordering expression.</param>
@@ -48,7 +59,7 @@ public class QuerySortCollection<TEntity> : List<QuerySort<TEntity>>
 
         try
         {
-            sorts = QuerySort<TEntity>.Parse(value!);
+            sorts = QuerySort<TEntity>.Read(value!, QueryStringOptions.Default.RootParameterName);
             return true;
         }
         catch (QueryStringParseException)

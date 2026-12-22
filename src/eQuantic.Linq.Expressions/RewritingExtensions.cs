@@ -155,7 +155,7 @@ public static class RewritingExtensions
             throw new ArgumentException($"'{expression}' returns nothing.", nameof(expression));
         }
 
-        var lambda = Expression.Lambda<Func<object?>>(Expression.Convert(SpanRewriter.Rewrite(expression, evaluatedNext: true), typeof(object)));
+        var lambda = Expression.Lambda<Func<object?>>(Expression.Convert(SpanRewriter.Rewrite(expression, evaluatedNext: source => !source.ReadsParameter()), typeof(object)));
 #if NETSTANDARD2_0
         return lambda.Compile()();
 #else

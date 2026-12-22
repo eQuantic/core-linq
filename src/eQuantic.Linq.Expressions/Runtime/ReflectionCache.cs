@@ -57,8 +57,11 @@ internal static class ReflectionCache
         return [];
     }
 
-    /// <summary>Caches a fully resolved method under a structural signature key; one that is not found is not remembered.</summary>
-    public static MethodInfo? GetOrResolveMethod(string signatureKey, Func<MethodInfo?> resolve)
+    /// <summary>
+    /// Caches a fully resolved method under a structural signature key. One that is not found is not remembered, nor is one
+    /// asked for in another casing: payloads write the names, and each casing would be an entry of its own.
+    /// </summary>
+    public static MethodInfo? GetOrResolveMethod(string signatureKey, string name, Func<MethodInfo?> resolve)
     {
         if (ResolvedMethods.TryGetValue(signatureKey, out var cached))
         {
@@ -66,7 +69,7 @@ internal static class ReflectionCache
         }
 
         var resolved = resolve();
-        if (resolved is not null)
+        if (resolved is not null && string.Equals(resolved.Name, name, StringComparison.Ordinal))
         {
             ResolvedMethods[signatureKey] = resolved;
         }

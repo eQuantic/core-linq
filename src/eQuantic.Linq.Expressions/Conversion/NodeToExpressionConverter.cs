@@ -1084,7 +1084,8 @@ internal sealed class NodeToExpressionConverter
 
     private MemberBinding VisitBinding(MemberBindingNode node, Type contextType)
     {
-        var member = MemberResolver.ResolveMember(node.Member, _resolver, contextType, MemberUse.Bind, _publicOnly);
+        var use = node is MemberAssignmentNode ? MemberUse.Bind : MemberUse.BindInside;
+        var member = MemberResolver.ResolveMember(node.Member, _resolver, contextType, use, _publicOnly);
         var memberType = member is PropertyInfo property ? property.PropertyType : ((FieldInfo)member).FieldType;
 
         return node switch

@@ -80,9 +80,7 @@ public static class NullGuards
             }
 
             var receiver = Visit(node.Object)!;
-            var isText = node.Method.DeclaringType == typeof(string)
-                         && node.Method.Name is not (nameof(string.Equals) or nameof(string.CompareTo));
-            Expression Call(Expression held) => WithValues(node.Arguments, index => isText && parameters[index].ParameterType == typeof(string),
+            Expression Call(Expression held) => WithValues(node.Arguments, index => IsTextRefusingNull(node.Method, parameters[index]),
                 arguments => Expression.Call(held, node.Method, arguments));
 
             return IsNullable(node.Object.Type) ? Call(receiver) : Read(receiver, Call);
@@ -248,6 +246,19 @@ public static class NullGuards
             (!expression.Type.IsValueType || IsNullable(expression.Type))
             && expression is not (ParameterExpression or ConstantExpression { Value: not null } or NewExpression or MemberInitExpression
                 or ListInitExpression or NewArrayExpression or LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote });
+
+        /// <summary>
+        /// Whether a method of text throws when it is given null here. Comparing takes one, <c>Split</c> takes no separator,
+        /// and <c>Replace</c> removes the text it was to put something in place of.
+        /// </summary>
+        private static bool IsTextRefusingNull(MethodInfo method, ParameterInfo parameter) =>
+            method.DeclaringType == typeof(string) && parameter.ParameterType == typeof(string)
+            && method.Name switch
+            {
+                nameof(string.Equals) or nameof(string.CompareTo) or nameof(string.Split) => false,
+                nameof(string.Replace) => parameter.Position == 0,
+                _ => true,
+            };
 
         private static bool IsSequence(Type type) => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type);
 

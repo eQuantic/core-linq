@@ -12,12 +12,17 @@ public class StrictPayloadTests
         public int Id { get; set; }
         public List<int> Numbers { get; set; } = [1];
         public HashSet<int> Marks { get; set; } = [1];
+        public int Rank { get; private set; }
+        public readonly int Floor;
+        public Order Order { get; private set; } = new();
+        public List<int> Codes { get; } = [];
         public bool IsOpen() => Id > 0;
         private string Secret { get; set; } = "top";
         private bool Wipe() => true;
 
         public static Expression<Func<Vault, bool>> ReadsSecret => x => x.Secret == "top";
         public static Expression<Func<Vault, bool>> CallsWipe => x => x.Wipe();
+        public static Expression<Func<Vault, Vault>> SetsRank => x => new Vault { Rank = 9 };
     }
 
     private static readonly ExpressionSerializer Strict = ExpressionSerializer.CreateSecure(typeof(Vault), typeof(Order));
@@ -34,6 +39,35 @@ public class StrictPayloadTests
     {
         Refuses(Vault.ReadsSecret, "a private property");
         Refuses(Vault.CallsWipe, "a private method");
+        Refuses(Vault.SetsRank, "a private setter");
+    }
+
+    [Test]
+    public void A_member_that_can_only_be_read_is_not_set_and_what_it_holds_can_be_filled()
+    {
+        var x = Expression.Parameter(typeof(Vault), "x");
+        Refuses(Expression.Lambda<Func<Vault, Vault>>(Expression.MemberInit(Expression.New(typeof(Vault)),
+            Expression.Bind(typeof(Vault).GetField(nameof(Vault.Floor))!, Expression.Constant(9))), x), "a readonly field");
+
+        Expression<Func<Vault, Vault>> fills = v => new Vault { Id = 1, Order = { Id = v.Id }, Codes = { 1, 2 } };
+        var made = ((Expression<Func<Vault, Vault>>)Strict.FromJson(ExpressionSerializer.Default.ToJson(fills))).Compile()(new Vault { Id = 7 });
+        Assert.That((made.Order.Id, made.Codes.Count), Is.EqualTo((7, 2)));
+    }
+
+    [Test]
+    public void The_casings_of_a_method_are_not_remembered()
+    {
+        var json = ExpressionSerializer.Default.ToJson((Expression<Func<string, bool>>)(x => x.EndsWith("zz")));
+        Assert.That(json, Does.Contain("\"EndsWith\""));
+        foreach (var name in new[] { "endsWith", "ENDSWITH", "eNDSwITH" })
+        {
+            Assert.That(() => Strict.FromJson(json.Replace("\"EndsWith\"", $"\"{name}\"")), Throws.Nothing, "any casing is read");
+        }
+
+        var remembered = (System.Collections.IDictionary)typeof(ExpressionSerializer).Assembly
+            .GetType("eQuantic.Linq.Expressions.Runtime.ReflectionCache", throwOnError: true)!
+            .GetField("ResolvedMethods", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        Assert.That(remembered.Keys.Cast<string>().Where(key => key.Contains("::endsWith") || key.Contains("::ENDSWITH") || key.Contains("::eNDSwITH")), Is.Empty);
     }
 
     [Test]
