@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.8.0](https://github.com/eQuantic/core-linq/compare/v3.7.1...v3.8.0) (2026-12-22)
+
+### Features
+
+* filters keep their meaning on the way to a store, and the expression rewriting other libraries need is public ([#10](https://github.com/eQuantic/core-linq/issues/10)) ([ffbe84a](https://github.com/eQuantic/core-linq/commit/ffbe84abf0be6a750e35517a8cd9eed5023940d2)), closes [#4](https://github.com/eQuantic/core-linq/issues/4) [#5](https://github.com/eQuantic/core-linq/issues/5) [#6](https://github.com/eQuantic/core-linq/issues/6) [#7](https://github.com/eQuantic/core-linq/issues/7) [#8](https://github.com/eQuantic/core-linq/issues/8)
+
 ## [3.7.1](https://github.com/eQuantic/core-linq/compare/v3.7.0...v3.7.1) (2026-07-21)
 
 ### Bug Fixes
