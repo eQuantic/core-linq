@@ -11,7 +11,10 @@ internal static class MemberResolver
     internal const BindingFlags AllMembers =
         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-    public static MethodInfo ResolveMethod(MethodRef reference, ITypeResolver resolver)
+    /// <param name="reference">The method, with its declaring type and its parameters.</param>
+    /// <param name="resolver">Resolves the types the reference names.</param>
+    /// <param name="reaches">What the payload may name; a method outside it answers as one that does not exist.</param>
+    public static MethodInfo ResolveMethod(MethodRef reference, ITypeResolver resolver, Func<MethodInfo, bool>? reaches = null)
     {
         if (reference.DeclaringType is null || reference.ParameterTypes is null)
         {
@@ -24,9 +27,14 @@ internal static class MemberResolver
         var parameterTypes = reference.ParameterTypes.Select(resolver.ResolveType).ToArray();
 
         var key = BuildSignatureKey(declaringType, reference.Name, genericArguments, parameterTypes);
-        return ReflectionCache.GetOrResolveMethod(
+        var method = ReflectionCache.GetOrResolveMethod(
             key,
+            reference.Name,
             () => FindMethod(declaringType, reference.Name, genericArguments, parameterTypes));
+
+        return method is not null && (reaches is null || reaches(method))
+            ? method
+            : throw new TypeResolutionException($"Method not found for signature '{key}'.");
     }
 
     private static string BuildSignatureKey(Type declaringType, string name, Type[] genericArguments, Type[] parameterTypes)
@@ -90,7 +98,8 @@ internal static class MemberResolver
         return null;
     }
 
-    public static ConstructorInfo ResolveConstructor(ConstructorRef reference, Type fallbackDeclaringType, ITypeResolver resolver)
+    public static ConstructorInfo ResolveConstructor(
+        ConstructorRef reference, Type fallbackDeclaringType, ITypeResolver resolver, bool publicOnly = false)
     {
         var declaringType = reference.DeclaringType is null
             ? fallbackDeclaringType
@@ -106,7 +115,7 @@ internal static class MemberResolver
 
         foreach (var candidate in declaringType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
         {
-            if (ParametersMatch(candidate.GetParameters(), parameterTypes))
+            if ((!publicOnly || candidate.IsPublic) && ParametersMatch(candidate.GetParameters(), parameterTypes))
             {
                 return candidate;
             }
@@ -115,7 +124,8 @@ internal static class MemberResolver
         throw new TypeResolutionException($"Constructor not found: {reference}.");
     }
 
-    public static MemberInfo ResolveMember(MemberRef reference, ITypeResolver resolver, Type? contextType = null)
+    public static MemberInfo ResolveMember(
+        MemberRef reference, ITypeResolver resolver, Type? contextType = null, MemberUse use = MemberUse.Name, bool publicOnly = false)
     {
         var declaringType = reference.DeclaringType is null
             ? contextType ?? throw new TypeResolutionException(
@@ -124,29 +134,16 @@ internal static class MemberResolver
 
         var indexParameterTypes = reference.ParameterTypes?.Select(resolver.ResolveType).ToArray();
 
-        return FindOnType(declaringType, reference.Name, reference.Kind, indexParameterTypes)
+        return MemberTable.Of(declaringType).Find(reference.Name, reference.Kind, indexParameterTypes, use, publicOnly)
                ?? throw new TypeResolutionException($"Member not found: '{reference.Name}' on '{declaringType}'.");
     }
 
-    /// <summary>Finds a property or field by name walking the type hierarchy; probes properties first when the kind is unspecified.</summary>
-    public static MemberInfo? FindOnType(Type type, string name, MemberKind? kind, Type[]? indexParameterTypes = null)
-    {
-        if (indexParameterTypes is null)
-        {
-            return ReflectionCache.GetOrFindMember(type, name, kind, () => FindOnTypeCore(type, name, kind, null));
-        }
-
-        return FindOnTypeCore(type, name, kind, indexParameterTypes);
-    }
-
-    private static MemberInfo? FindOnTypeCore(Type type, string name, MemberKind? kind, Type[]? indexParameterTypes)
-    {
-        // Exact-case first; camelCase payloads fall back to case-insensitive; finally, members whose
-        // [Column("…")] attribute matches the requested name (column fallback).
-        return FindOnTypeCore(type, name, kind, indexParameterTypes, StringComparison.Ordinal)
-               ?? FindOnTypeCore(type, name, kind, indexParameterTypes, StringComparison.OrdinalIgnoreCase)
-               ?? FindByColumnName(type, name, kind);
-    }
+    /// <summary>
+    /// The property or field a lean reference to <paramref name="name"/> stands for: a public member before a private
+    /// one, a property before a field, the exact name before another casing, then the <c>[Column("…")]</c> name.
+    /// </summary>
+    public static MemberInfo? FindOnType(Type type, string name) =>
+        MemberTable.Of(type).Find(name, kind: null, indexTypes: null, MemberUse.Name, publicOnly: false);
 
     /// <summary>
     /// Reads the <c>[Column("…")]</c> name of a member, when present. Detection is attribute-name based
@@ -164,116 +161,6 @@ internal static class MemberResolver
         }
 
         return null;
-    }
-
-    private static MemberInfo? FindByColumnName(Type type, string name, MemberKind? kind)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            if (kind is null or MemberKind.Property)
-            {
-                foreach (var property in current.GetProperties(AllMembers | BindingFlags.DeclaredOnly))
-                {
-                    if (string.Equals(GetColumnName(property), name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return property;
-                    }
-                }
-            }
-
-            if (kind is null or MemberKind.Field)
-            {
-                foreach (var field in current.GetFields(AllMembers | BindingFlags.DeclaredOnly))
-                {
-                    if (string.Equals(GetColumnName(field), name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return field;
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static MemberInfo? FindOnTypeCore(Type type, string name, MemberKind? kind, Type[]? indexParameterTypes, StringComparison comparison)
-    {
-        if (kind is null or MemberKind.Property)
-        {
-            var property = FindProperty(type, name, indexParameterTypes, comparison);
-            if (property is not null)
-            {
-                return property;
-            }
-
-            if (kind == MemberKind.Property)
-            {
-                return null;
-            }
-        }
-
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            foreach (var field in current.GetFields(AllMembers | BindingFlags.DeclaredOnly))
-            {
-                if (string.Equals(field.Name, name, comparison))
-                {
-                    return field;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static PropertyInfo? FindProperty(Type type, string name, Type[]? indexParameterTypes, StringComparison comparison)
-    {
-        PropertyInfo? fallback = null;
-
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            foreach (var property in current.GetProperties(AllMembers | BindingFlags.DeclaredOnly))
-            {
-                if (!string.Equals(property.Name, name, comparison))
-                {
-                    continue;
-                }
-
-                if (indexParameterTypes is { Length: > 0 })
-                {
-                    if (!ParametersMatch(property.GetIndexParameters(), indexParameterTypes))
-                    {
-                        continue;
-                    }
-                }
-
-                fallback ??= property;
-
-                if (property.DeclaringType == current)
-                {
-                    return property;
-                }
-            }
-
-            if (fallback is not null)
-            {
-                return fallback;
-            }
-        }
-
-        // Interface members (e.g. accessing a property through an interface-typed expression).
-        foreach (var contract in type.GetInterfaces())
-        {
-            foreach (var property in contract.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            {
-                if (string.Equals(property.Name, name, comparison))
-                {
-                    return property;
-                }
-            }
-        }
-
-        return fallback;
     }
 
     /// <summary>Reflection members are equal when they share module, token and declaring type — regardless of reflected type.</summary>

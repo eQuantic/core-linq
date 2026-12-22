@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq.Expressions;
+using eQuantic.Linq.Expressions.Rewriting;
 
 namespace eQuantic.Linq.Expressions.Conversion;
 
@@ -8,13 +9,30 @@ namespace eQuantic.Linq.Expressions.Conversion;
 /// with a constant. This folds compiler-generated closures (<c>&lt;&gt;c__DisplayClass</c> captures, <c>this</c>
 /// references) into serializable values while deliberately preserving structural nodes (object creation,
 /// lambdas, quotes, statement trees) so the reconstructed expression keeps its shape.
+/// <para>
+/// A clause known this way decides as C# runs it: the operand of <c>&amp;&amp;</c>, <c>||</c>, <c>?:</c> or <c>??</c> that
+/// would not run is not evaluated either, and what is left takes the operator's place
+/// (<c>wanted == null || x.Name == wanted.Name</c> is <c>true</c> when <c>wanted</c> is null).
+/// </para>
 /// </summary>
 internal static class PartialEvaluator
 {
-    public static Expression Eval(Expression expression)
+    /// <param name="expression">Expression to evaluate.</param>
+    /// <param name="keep">Tells an expression that stays as it is written, with everything around it that needs its value.</param>
+    public static Expression Eval(Expression expression, Func<Expression, bool>? keep = null)
     {
-        var candidates = new Nominator().Nominate(expression);
-        return new SubtreeEvaluator(candidates).Visit(expression)!;
+        expression = SpanRewriter.Rewrite(expression, evaluatedNext: source => KnownBeforeAnyRow.Is(source, keep));
+        while (true)
+        {
+            var evaluator = new SubtreeEvaluator(new Nominator(keep).Nominate(expression), keep);
+            expression = evaluator.Visit(expression)!;
+
+            // What was around a clause that is gone may be known now too (`!(true || x.Paid)`).
+            if (!evaluator.Folded)
+            {
+                return expression;
+            }
+        }
     }
 
     private static bool CanBeEvaluatedLocally(Expression expression)
@@ -104,7 +122,7 @@ internal static class PartialEvaluator
         return true;
     }
 
-    private static bool IsByRefLike(Type type)
+    internal static bool IsByRefLike(Type type)
     {
 #if NETSTANDARD2_0
         // Type.IsByRefLike is unavailable on netstandard2.0. Ref-struct types carry a compiler-emitted
@@ -152,7 +170,13 @@ internal static class PartialEvaluator
     private sealed class Nominator : ExpressionVisitor
     {
         private readonly HashSet<Expression> _candidates = [];
+        private readonly Func<Expression, bool>? _keep;
         private bool _cannotBeEvaluated;
+
+        public Nominator(Func<Expression, bool>? keep)
+        {
+            _keep = keep;
+        }
 
         public HashSet<Expression> Nominate(Expression expression)
         {
@@ -174,7 +198,7 @@ internal static class PartialEvaluator
 
             if (!_cannotBeEvaluated)
             {
-                if (CanBeEvaluatedLocally(node))
+                if (CanBeEvaluatedLocally(node) && _keep?.Invoke(node) != true)
                 {
                     _candidates.Add(node);
                 }
@@ -189,15 +213,68 @@ internal static class PartialEvaluator
         }
     }
 
-    /// <summary>Top-down pass that replaces maximal nominated sub-trees with their evaluated constants.</summary>
+    /// <summary>
+    /// Whether an expression has a value before any row is read, although it holds nodes that stay structural where they
+    /// are written: <c>ids.Any(id => id > 3)</c>, a comparer, an object created on the spot.
+    /// </summary>
+    private sealed class KnownBeforeAnyRow : ScopedExpressionVisitor
+    {
+        private readonly Func<Expression, bool>? _keep;
+        private bool _known = true;
+
+        private KnownBeforeAnyRow(Func<Expression, bool>? keep)
+        {
+            _keep = keep;
+        }
+
+        public static bool Is(Expression expression, Func<Expression, bool>? keep)
+        {
+            var visitor = new KnownBeforeAnyRow(keep);
+            visitor.Visit(expression);
+            return visitor._known;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is null || !_known)
+            {
+                return node;
+            }
+
+            _known = _keep?.Invoke(node) != true && node.NodeType switch
+            {
+                ExpressionType.Parameter or ExpressionType.Lambda or ExpressionType.Quote or ExpressionType.New or ExpressionType.MemberInit
+                    or ExpressionType.ListInit or ExpressionType.NewArrayInit or ExpressionType.NewArrayBounds or ExpressionType.Default =>
+                    !IsByRefLike(node.Type),
+                _ => CanBeEvaluatedLocally(node) || IsComparerLike(node.Type),
+            };
+            return _known ? base.Visit(node) : node;
+        }
+
+        protected override Expression VisitFree(ParameterExpression node)
+        {
+            _known = false;
+            return node;
+        }
+    }
+
+    /// <summary>
+    /// Top-down pass that replaces maximal nominated sub-trees with their evaluated constants, and the operators whose
+    /// first operand turned out to be one with what C# would go on to run.
+    /// </summary>
     private sealed class SubtreeEvaluator : ExpressionVisitor
     {
         private readonly HashSet<Expression> _candidates;
+        private readonly Func<Expression, bool>? _keep;
 
-        public SubtreeEvaluator(HashSet<Expression> candidates)
+        public SubtreeEvaluator(HashSet<Expression> candidates, Func<Expression, bool>? keep)
         {
             _candidates = candidates;
+            _keep = keep;
         }
+
+        /// <summary>Whether an operator gave its place to one of its operands.</summary>
+        public bool Folded { get; private set; }
 
         public override Expression? Visit(Expression? node)
         {
@@ -213,6 +290,97 @@ internal static class PartialEvaluator
 
             return base.Visit(node);
         }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.NodeType == ExpressionType.Coalesce)
+            {
+                return VisitCoalesce(node);
+            }
+
+            // Two-valued logic only: a lifted operator goes on after a null, and one with a method of its own is that method.
+            if (node.Type != typeof(bool) || node.Left.Type != typeof(bool) || node.Method is not null)
+            {
+                return base.VisitBinary(node);
+            }
+
+            bool neutral;
+            switch (node.NodeType)
+            {
+                case ExpressionType.AndAlso or ExpressionType.And:
+                    neutral = true;
+                    break;
+                case ExpressionType.OrElse or ExpressionType.Or:
+                    neutral = false;
+                    break;
+                default:
+                    return base.VisitBinary(node);
+            }
+
+            var left = VisitFirst(node.Left);
+            if (left is ConstantExpression { Value: bool known })
+            {
+                if (known == neutral)
+                {
+                    return Fold(Visit(node.Right)!);
+                }
+
+                if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse)
+                {
+                    return Fold(left);
+                }
+            }
+
+            // The left operand reads the row and runs first, whatever the right one is: it stays, and only a right operand
+            // that changes nothing goes.
+            var right = Visit(node.Right)!;
+            return right is ConstantExpression { Value: bool last } && last == neutral
+                ? Fold(left)
+                : node.Update(left, node.Conversion, right);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            var test = VisitFirst(node.Test);
+            return test is ConstantExpression { Value: bool known } && node.Type != typeof(void)
+                ? Fold(As(Visit(known ? node.IfTrue : node.IfFalse)!, node.Type))
+                : node.Update(test, Visit(node.IfTrue)!, Visit(node.IfFalse)!);
+        }
+
+        private Expression VisitCoalesce(BinaryExpression node)
+        {
+            var left = VisitFirst(node.Left);
+            if (left is not ConstantExpression known)
+            {
+                return node.Update(left, node.Conversion, Visit(node.Right)!);
+            }
+
+            if (known.Value is null)
+            {
+                return Fold(As(Visit(node.Right)!, node.Type));
+            }
+
+            if (node.Conversion is not { } conversion)
+            {
+                return Fold(Expression.Constant(known.Value, node.Type));
+            }
+
+            var value = Expression.Constant(known.Value, conversion.Parameters[0].Type);
+            return Fold(As(Eval(ParameterReplacer.Replace(conversion.Body, conversion.Parameters[0], value), _keep), node.Type));
+        }
+
+        /// <summary>The operand C# runs first, as a constant when no row is needed to know it.</summary>
+        private Expression VisitFirst(Expression operand) =>
+            !_candidates.Contains(operand) && KnownBeforeAnyRow.Is(operand, _keep) ? Evaluate(operand) : Visit(operand)!;
+
+        private Expression Fold(Expression left)
+        {
+            Folded = true;
+            return left;
+        }
+
+        private static Expression As(Expression expression, Type type) =>
+            expression.Type == type ? expression : Expression.Convert(expression, type);
 
         private static Expression Evaluate(Expression node)
         {

@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using eQuantic.Linq.Expressions.Resolution;
+using eQuantic.Linq.Expressions.Rewriting;
 
 namespace eQuantic.Linq.Expressions.Casting;
 
@@ -36,7 +37,7 @@ internal static class ProjectionBuilder
 
                 foreach (var name in names)
                 {
-                    var found = MemberResolver.FindOnType(target, name, kind: null);
+                    var found = MemberResolver.FindOnType(target, name);
                     if (found is null)
                     {
                         continue;

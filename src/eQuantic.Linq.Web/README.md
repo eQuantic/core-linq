@@ -72,9 +72,12 @@ var revived = document.ToEntityQuery(options).Apply(source);  // anywhere else
 - **Automatic null guards** (`NullGuardMode.Auto`, default): predicates applied to pure
   LINQ-to-objects sources get C# `?.`-style protection on deep paths; relational providers receive
   the clean tree (SQL is null-safe natively).
-- **Untrusted input**: `new QueryStringOptions().UseStrictSerializer(typeof(Order), …)` locks type
-  and method resolution to your contracts. Invalid syntax throws `QueryStringParseException` with
-  position information.
+- **Untrusted input**: a query string names public members and calls methods that only compute;
+  `options.AllowMethods(typeof(Order), nameof(Order.IsLate))` adds your own.
+  `UseStrictSerializer(typeof(Order), …)` also limits the types and the sizes. Invalid syntax throws
+  `QueryStringParseException` with position information, and a name or a value that does not fit throws
+  `ExpressionSerializationException`.
+- **Values** mean the same whatever the server's time zone and culture: a date with a zone is that instant in UTC.
 - Parsed filters are cached per options instance (`CacheParsedFilters`).
 
 ## Learn more

@@ -61,10 +61,8 @@ public class ClosureTests
     public void Captured_array_span_contains_folds_and_serializes()
     {
         // In modern .NET, `array.Contains(value)` binds to MemoryExtensions.Contains(ReadOnlySpan<T>, T)
-        // through an implicit array→ReadOnlySpan<T> conversion (op_Implicit). That conversion node is typed
-        // ReadOnlySpan<int> — a ByRefLike ref struct that cannot be boxed to object. Nominating it for local
-        // evaluation used to throw ExpressionSerializationException; instead the captured array operand must
-        // fold to a constant while the span-conversion node stays structural.
+        // through an implicit array→ReadOnlySpan<T> conversion (op_Implicit). A span is a ref struct, which cannot be
+        // evaluated into a constant: the call is written as the sequence operator over the array, which can.
         var ids = new[] { 1, 2, 3 };
         Expression<Func<Order, bool>> lambda = o => ids.Contains(o.Id);
 
@@ -73,9 +71,7 @@ public class ClosureTests
             "Span-bound Contains must partial-evaluate without throwing");
 
         Assert.That(node.Body, Is.InstanceOf<MethodCallNode>(), "Contains call must stay structural");
-        var conversion = ((MethodCallNode)node.Body).Arguments![0];
-        Assert.That(conversion, Is.InstanceOf<MethodCallNode>(), "array→ReadOnlySpan conversion must stay structural");
-        var folded = ((MethodCallNode)conversion).Arguments![0];
+        var folded = ((MethodCallNode)node.Body).Arguments![0];
         Assert.That(folded, Is.InstanceOf<ConstantNode>(), "captured array must fold into a constant");
         Assert.That(((ConstantNode)folded).Value, Is.EqualTo(new[] { 1, 2, 3 }));
 
@@ -85,9 +81,7 @@ public class ClosureTests
     [Test]
     public void Inline_array_span_contains_serializes()
     {
-        // Same ReadOnlySpan<int> span-conversion node as the captured case, but with an inline `new[] {…}`
-        // operand: the NewArrayInit stays structural, so the conversion node is never nominated for
-        // evaluation. It must still serialize, round-trip, and execute.
+        // The same call as the captured case, with an inline `new[] {…}` operand, which stays structural.
         Expression<Func<Order, bool>> lambda = o => new[] { 1, 2, 3 }.Contains(o.Id);
 
         Assert.That(() => Serializer().ToNode(lambda), Throws.Nothing);

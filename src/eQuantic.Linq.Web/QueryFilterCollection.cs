@@ -32,7 +32,16 @@ public class QueryFilterCollection<TEntity> : List<ExpressionModel<TEntity>>
         Expression<Func<TEntity, bool>>? predicate = null;
         foreach (var model in this)
         {
-            var next = serializer.ToPredicate(model);
+            // Binding parsed the text with no options at hand, so what these options allow is applied here.
+            var next = serializer.ToPredicate(options is null || model.Reach is null
+                ? model
+                : new ExpressionModel<TEntity>
+                {
+                    Parameters = model.Parameters,
+                    Body = model.Body,
+                    ResultType = model.ResultType,
+                    Reach = options.Reach,
+                });
             predicate = predicate is null ? next : predicate.AndAlso(next);
         }
 

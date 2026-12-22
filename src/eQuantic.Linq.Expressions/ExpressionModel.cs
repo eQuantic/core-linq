@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json.Serialization;
 using eQuantic.Linq.Expressions.Metadata;
 using eQuantic.Linq.Expressions.Nodes;
 
@@ -22,6 +23,14 @@ public class ExpressionModel
 
     /// <summary>Optional explicit result type; normally inferred from <see cref="Body"/>.</summary>
     public TypeRef? ResultType { get; set; }
+
+    /// <summary>
+    /// What this document may name when it is rebuilt, whichever serializer does it. The query-string parser sets it,
+    /// since a caller wrote the text. <see langword="null"/>, the default, leaves it to the serializer's own options.
+    /// It stays in the process: it is never written to JSON, and a document read from JSON has none.
+    /// </summary>
+    [JsonIgnore]
+    public ExpressionReach? Reach { get; set; }
 }
 
 /// <summary>

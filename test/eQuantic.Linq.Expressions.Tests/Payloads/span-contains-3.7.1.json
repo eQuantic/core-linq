@@ -1,0 +1,121 @@
+{
+  "$type": "lambda",
+  "delegateType": {
+    "name": "System.Func`2",
+    "genericArguments": [
+      {
+        "name": "eQuantic.Linq.Expressions.Tests.TestModel.Order",
+        "assembly": "eQuantic.Linq.Expressions.Tests"
+      },
+      {
+        "name": "bool"
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "id": 0,
+      "name": "o",
+      "type": {
+        "name": "eQuantic.Linq.Expressions.Tests.TestModel.Order",
+        "assembly": "eQuantic.Linq.Expressions.Tests"
+      }
+    }
+  ],
+  "body": {
+    "$type": "call",
+    "method": {
+      "declaringType": {
+        "name": "System.MemoryExtensions"
+      },
+      "name": "Contains",
+      "parameterTypes": [
+        {
+          "name": "System.ReadOnlySpan`1",
+          "genericArguments": [
+            {
+              "name": "int"
+            }
+          ]
+        },
+        {
+          "name": "int"
+        }
+      ],
+      "genericArguments": [
+        {
+          "name": "int"
+        }
+      ]
+    },
+    "arguments": [
+      {
+        "$type": "call",
+        "method": {
+          "declaringType": {
+            "name": "System.ReadOnlySpan`1",
+            "genericArguments": [
+              {
+                "name": "int"
+              }
+            ]
+          },
+          "name": "op_Implicit",
+          "parameterTypes": [
+            {
+              "elementType": {
+                "name": "int"
+              },
+              "arrayRank": 1
+            }
+          ]
+        },
+        "arguments": [
+          {
+            "$type": "newArray",
+            "nodeType": "NewArrayInit",
+            "elementType": {
+              "name": "int"
+            },
+            "expressions": [
+              {
+                "$type": "constant",
+                "type": {
+                  "name": "int"
+                },
+                "value": 1
+              },
+              {
+                "$type": "constant",
+                "type": {
+                  "name": "int"
+                },
+                "value": 3
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "$type": "member",
+        "member": {
+          "declaringType": {
+            "name": "eQuantic.Linq.Expressions.Tests.TestModel.Order",
+            "assembly": "eQuantic.Linq.Expressions.Tests"
+          },
+          "name": "Id",
+          "kind": "Property"
+        },
+        "expression": {
+          "$type": "parameter",
+          "id": 0,
+          "name": "o",
+          "type": {
+            "name": "eQuantic.Linq.Expressions.Tests.TestModel.Order",
+            "assembly": "eQuantic.Linq.Expressions.Tests"
+          }
+        }
+      }
+    ]
+  }
+}

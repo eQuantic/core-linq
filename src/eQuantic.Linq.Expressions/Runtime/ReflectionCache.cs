@@ -4,9 +4,9 @@ using System.Reflection;
 namespace eQuantic.Linq.Expressions.Runtime;
 
 /// <summary>
-/// Process-wide reflection caches. Reflection lookups (method tables, member searches, resolved
-/// signatures) are performed once per shape and then served from memory, keeping serialization and
-/// reconstruction hot paths allocation-light.
+/// Process-wide reflection caches. Reflection lookups (method tables, resolved signatures) are
+/// performed once per shape and then served from memory, keeping serialization and reconstruction
+/// hot paths allocation-light.
 /// </summary>
 internal static class ReflectionCache
 {
@@ -15,7 +15,6 @@ internal static class ReflectionCache
 
     private static readonly ConcurrentDictionary<Type, Dictionary<string, MethodInfo[]>> MethodsByType = new();
     private static readonly ConcurrentDictionary<string, MethodInfo> ResolvedMethods = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<(Type Type, string Name, object? Kind), MemberInfo?> FoundMembers = new();
 
     /// <summary>All methods named <paramref name="name"/> on <paramref name="type"/> (public and non-public, instance and static).</summary>
     public static MethodInfo[] MethodsNamed(Type type, string name)
@@ -58,8 +57,11 @@ internal static class ReflectionCache
         return [];
     }
 
-    /// <summary>Caches a fully resolved method under a structural signature key.</summary>
-    public static MethodInfo GetOrResolveMethod(string signatureKey, Func<MethodInfo?> resolve)
+    /// <summary>
+    /// Caches a fully resolved method under a structural signature key. One that is not found is not remembered, nor is one
+    /// asked for in another casing: payloads write the names, and each casing would be an entry of its own.
+    /// </summary>
+    public static MethodInfo? GetOrResolveMethod(string signatureKey, string name, Func<MethodInfo?> resolve)
     {
         if (ResolvedMethods.TryGetValue(signatureKey, out var cached))
         {
@@ -67,18 +69,11 @@ internal static class ReflectionCache
         }
 
         var resolved = resolve();
-        if (resolved is null)
+        if (resolved is not null && string.Equals(resolved.Name, name, StringComparison.Ordinal))
         {
-            throw new TypeResolutionException($"Method not found for signature '{signatureKey}'.");
+            ResolvedMethods[signatureKey] = resolved;
         }
 
-        ResolvedMethods[signatureKey] = resolved;
         return resolved;
-    }
-
-    /// <summary>Caches member-by-name lookups (no indexer parameters).</summary>
-    public static MemberInfo? GetOrFindMember(Type type, string name, object? kind, Func<MemberInfo?> find)
-    {
-        return FoundMembers.GetOrAdd((type, name, kind), _ => find());
     }
 }

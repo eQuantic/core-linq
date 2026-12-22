@@ -32,7 +32,8 @@ public static class MemberPathExtensions
 
     /// <summary>
     /// Builds a typed selector lambda from a dotted path (the reverse direction), resolved through
-    /// the engine's inference — case-insensitive names and <c>[Column]</c> fallback included.
+    /// the engine's inference — case-insensitive names and <c>[Column]</c> fallback included. A path usually comes
+    /// from a caller, so it reaches public members only.
     /// </summary>
     /// <typeparam name="T">Root type.</typeparam>
     /// <param name="path">Dotted member path (e.g. <c>customer.name</c>).</param>
@@ -54,6 +55,7 @@ public static class MemberPathExtensions
         {
             Parameters = [new ParameterNode { Name = "x" }],
             Body = body,
+            Reach = ExpressionReach.Computing,
         };
 
         return (serializer ?? ExpressionSerializer.Default).ToLambda(model, typeof(T));

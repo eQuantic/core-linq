@@ -74,6 +74,7 @@ public static class EntityQuery
             {
                 Parameters = [new ParameterNode { Name = options.RootParameterName }],
                 Body = FilterSyntaxParser.Combine(filterBodies, ExpressionType.AndAlso),
+                Reach = options.Reach,
             };
             filter = options.Serializer.ToPredicate(filterModel);
         }
