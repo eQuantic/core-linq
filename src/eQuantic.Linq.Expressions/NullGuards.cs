@@ -1,13 +1,17 @@
+using System.Collections;
 using System.Linq.Expressions;
+using System.Reflection;
+using eQuantic.Linq.Expressions.Conversion;
 
 namespace eQuantic.Linq.Expressions;
 
 /// <summary>
 /// Rewrites predicates with C# <c>?.</c>-style null propagation for in-memory execution: every
-/// member access or instance call whose receiver is a nullable reference deeper than the lambda
-/// parameter is guarded, value results are lifted to <see cref="Nullable{T}"/>, and a boolean body
-/// coalesces to <see langword="false"/>. Relational providers translate nulls natively and should
-/// receive the unguarded tree.
+/// member access, instance call, array access or sequence operator over something that may be null
+/// (anything deeper than the lambda parameter) is guarded, value results are lifted to
+/// <see cref="Nullable{T}"/>, and a boolean body coalesces to <see langword="false"/>. A nullable value
+/// keeps its own members: <c>HasValue</c> answers, and <c>Value</c> is missing when it has none. Relational
+/// providers translate nulls natively and should receive the unguarded tree.
 /// </summary>
 public static class NullGuards
 {
@@ -26,7 +30,8 @@ public static class NullGuards
             throw new ArgumentNullException(nameof(lambda));
         }
 
-        var body = new Rewriter().Visit(lambda.Body)!;
+        // A null array is an empty span to C# 14 and an error to the operator it is written as, which is then guarded.
+        var body = new Rewriter().Visit(SpanRewriter.Rewrite(lambda.Body))!;
 
         // Lifted boolean predicates coalesce to false; other lifted results keep their lifted type
         // unless the delegate demands the original (then we fall back to default(T)).
@@ -40,139 +45,214 @@ public static class NullGuards
         return Expression.Lambda(lambda.Type, body, lambda.Name, lambda.TailCall, lambda.Parameters);
     }
 
+    /// <summary>
+    /// What a node may turn into is its own type or, once a value may be missing, that type lifted. Each step of a path is
+    /// held in a variable and read once: written twice (is it null, read it), a path would double with every step.
+    /// </summary>
     private sealed class Rewriter : ExpressionVisitor
     {
         protected override Expression VisitMember(MemberExpression node)
         {
             if (node.Expression is null)
             {
-                return base.VisitMember(node);
+                return node;
             }
 
             var receiver = Visit(node.Expression)!;
-            return GuardAccess(receiver, r => Expression.MakeMemberAccess(r, node.Member));
+            if (IsNullable(node.Expression.Type))
+            {
+                return node.Member.Name == nameof(Nullable<int>.Value) ? receiver : Expression.MakeMemberAccess(receiver, node.Member);
+            }
+
+            return Read(receiver, held => Expression.MakeMemberAccess(held, node.Member));
         }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            var arguments = node.Arguments.Select(a => Unlift(Visit(a)!, a.Type)).ToArray();
-
+            var parameters = Definition(node.Method).GetParameters();
             if (node.Object is null)
             {
-                return node.Update(null, arguments);
+                // The sequence operators refuse a null sequence. Any other static method, an extension included, may have
+                // been written to take one.
+                var isOperator = node.Method.DeclaringType == typeof(Enumerable) || node.Method.DeclaringType == typeof(Queryable);
+                return WithValues(node.Arguments, index => isOperator && IsSequence(parameters[index].ParameterType),
+                    arguments => Expression.Call(node.Method, arguments));
             }
 
             var receiver = Visit(node.Object)!;
-            return GuardAccess(receiver, r => Expression.Call(r, node.Method, arguments));
+            var isText = node.Method.DeclaringType == typeof(string)
+                         && node.Method.Name is not (nameof(string.Equals) or nameof(string.CompareTo));
+            Expression Call(Expression held) => WithValues(node.Arguments, index => isText && parameters[index].ParameterType == typeof(string),
+                arguments => Expression.Call(held, node.Method, arguments));
+
+            return IsNullable(node.Object.Type) ? Call(receiver) : Read(receiver, Call);
         }
+
+        protected override Expression VisitIndex(IndexExpression node) =>
+            Read(Visit(node.Object)!, held => WithValues(node.Arguments, _ => false, arguments => Expression.MakeIndex(held, node.Indexer, arguments)));
+
+        protected override Expression VisitInvocation(InvocationExpression node) =>
+            WithValues(node.Arguments, _ => false, arguments => node.Update(Visit(node.Expression)!, arguments));
 
         protected override Expression VisitBinary(BinaryExpression node)
         {
             var left = Visit(node.Left)!;
-            var right = Visit(node.Right)!;
-
-            // Align lifted operands (int? vs int) so comparisons become lifted-to-false, like `?.` chains.
-            if (left.Type != node.Left.Type || right.Type != node.Right.Type)
+            if (node.NodeType == ExpressionType.ArrayIndex)
             {
-                if (left.Type != right.Type)
-                {
-                    if (Nullable.GetUnderlyingType(left.Type) == right.Type)
-                    {
-                        right = Expression.Convert(right, left.Type);
-                    }
-                    else if (Nullable.GetUnderlyingType(right.Type) == left.Type)
-                    {
-                        left = Expression.Convert(left, right.Type);
-                    }
-                }
-
-                if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse)
-                {
-                    left = Unlift(left, typeof(bool));
-                    right = Unlift(right, typeof(bool));
-                }
-
-                return Expression.MakeBinary(node.NodeType, left, right, node.IsLiftedToNull, node.Method);
+                return Read(left, held => WithValues([node.Right], _ => false, index => Expression.ArrayIndex(held, index[0])));
             }
 
-            return node.Update(left, node.Conversion, right);
+            var right = Visit(node.Right)!;
+            if (left.Type == node.Left.Type && right.Type == node.Right.Type)
+            {
+                return node.Update(left, node.Conversion, right);
+            }
+
+            // Two-valued logic: a missing test is one that did not pass.
+            if (node.Type == typeof(bool) && node.Left.Type == typeof(bool)
+                && node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or)
+            {
+                return node.Update(OrDefault(left, typeof(bool)), node.Conversion, OrDefault(right, typeof(bool)));
+            }
+
+            if (node.NodeType == ExpressionType.Coalesce)
+            {
+                return node.Conversion is null
+                    ? Expression.Coalesce(left, right)
+                    : node.Update(left, node.Conversion, OrDefault(right, node.Right.Type));
+            }
+
+            // Both lifted, so a comparison with a missing value answers as `?.` would.
+            return Expression.MakeBinary(node.NodeType, Lift(left), Lift(right), node.IsLiftedToNull, node.Method);
         }
 
         protected override Expression VisitUnary(UnaryExpression node)
         {
             var operand = Visit(node.Operand)!;
-
-            if (operand.Type != node.Operand.Type)
+            switch (node.NodeType)
             {
-                if (node.NodeType == ExpressionType.Not && node.Type == typeof(bool))
-                {
-                    return Expression.Not(Unlift(operand, typeof(bool)));
-                }
-
-                if (node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked)
-                {
-                    var lifted = node.Type.IsValueType && Nullable.GetUnderlyingType(node.Type) is null
-                        ? typeof(Nullable<>).MakeGenericType(node.Type)
-                        : node.Type;
-                    return Expression.Convert(operand, lifted);
-                }
+                case ExpressionType.ArrayLength:
+                    return Read(operand, Expression.ArrayLength);
+                case ExpressionType.Not when node.Type == typeof(bool):
+                    return node.Update(OrDefault(operand, node.Operand.Type));
+                case ExpressionType.Convert or ExpressionType.ConvertChecked when IsMissable(node, operand):
+                    return Expression.MakeUnary(node.NodeType, operand, Lifted(node.Type), node.Method);
+                default:
+                    return node.Update(operand);
             }
-
-            return node.Update(operand);
         }
 
-        /// <summary>Wraps an access so a null receiver yields a lifted null instead of throwing.</summary>
-        private static Expression GuardAccess(Expression receiver, Func<Expression, Expression> access)
+        protected override Expression VisitConditional(ConditionalExpression node)
         {
-            bool needsGuard;
-            var accessTarget = receiver;
-
-            if (receiver is ParameterExpression || receiver is ConstantExpression { Value: not null })
-            {
-                needsGuard = false;
-            }
-            else if (Nullable.GetUnderlyingType(receiver.Type) is not null)
-            {
-                needsGuard = true;
-                accessTarget = Expression.Property(receiver, "Value");
-            }
-            else
-            {
-                needsGuard = !receiver.Type.IsValueType;
-            }
-
-            var result = access(accessTarget);
-
-            if (!needsGuard)
-            {
-                return result;
-            }
-
-            var lifted = Lift(result);
-            return Expression.Condition(
-                Expression.Equal(receiver, Expression.Constant(null, receiver.Type)),
-                Expression.Default(lifted.Type),
-                lifted);
+            var test = OrDefault(Visit(node.Test)!, typeof(bool));
+            var (then, otherwise) = (Visit(node.IfTrue)!, Visit(node.IfFalse)!);
+            return then.Type == node.IfTrue.Type && otherwise.Type == node.IfFalse.Type
+                ? node.Update(test, then, otherwise)
+                : Expression.Condition(test, Lift(then), Lift(otherwise));
         }
 
-        private static Expression Lift(Expression expression) =>
-            expression.Type.IsValueType && Nullable.GetUnderlyingType(expression.Type) is null
-                ? Expression.Convert(expression, typeof(Nullable<>).MakeGenericType(expression.Type))
+        protected override Expression VisitLambda<T>(Expression<T> node) =>
+            node.Update(OrDefault(Visit(node.Body)!, node.Body.Type), node.Parameters);
+
+        // A value made of a missing one is missing. An object is made all the same, with the default in its place: it is
+        // what a projection returns.
+        protected override Expression VisitNew(NewExpression node) => node.Type.IsValueType
+            ? WithValues(node.Arguments, _ => false, node.Update)
+            : node.Update(OrDefaults(node.Arguments));
+
+        protected override Expression VisitMemberInit(MemberInitExpression node) =>
+            node.Update(node.NewExpression.Update(OrDefaults(node.NewExpression.Arguments)), Visit(node.Bindings, VisitMemberBinding));
+
+        protected override Expression VisitListInit(ListInitExpression node) =>
+            node.Update(node.NewExpression.Update(OrDefaults(node.NewExpression.Arguments)), Visit(node.Initializers, VisitElementInit));
+
+        protected override MemberAssignment VisitMemberAssignment(MemberAssignment node) =>
+            node.Update(OrDefault(Visit(node.Expression)!, node.Expression.Type));
+
+        protected override ElementInit VisitElementInit(ElementInit node) => node.Update(OrDefaults(node.Arguments));
+
+        protected override Expression VisitNewArray(NewArrayExpression node) => node.Update(OrDefaults(node.Expressions));
+
+        /// <summary>Reads something off a receiver, which makes the answer missing when the receiver is.</summary>
+        private static Expression Read(Expression receiver, Func<Expression, Expression> read) =>
+            CanBeNull(receiver) ? Hold(receiver, read) : read(receiver);
+
+        /// <summary>Uses the values of a node's operands, which makes the answer missing when one of them is.</summary>
+        private Expression WithValues(IReadOnlyList<Expression> operands, Func<int, bool> refusesNull,
+            Func<IReadOnlyList<Expression>, Expression> use)
+        {
+            var values = new Expression[operands.Count];
+            return From(0);
+
+            Expression From(int index)
+            {
+                if (index == operands.Count)
+                {
+                    return use(values);
+                }
+
+                var value = Visit(operands[index])!;
+                if (value.Type != operands[index].Type && IsNullable(value.Type) || refusesNull(index) && CanBeNull(value))
+                {
+                    return Hold(value, held =>
+                    {
+                        values[index] = held;
+                        return From(index + 1);
+                    });
+                }
+
+                values[index] = value;
+                return From(index + 1);
+            }
+        }
+
+        private static Expression Hold(Expression value, Func<Expression, Expression> use)
+        {
+            var held = Expression.Variable(value.Type);
+            var nullable = IsNullable(held.Type);
+            var used = use(nullable ? Expression.Property(held, nameof(Nullable<int>.Value)) : held);
+            if (PartialEvaluator.IsByRefLike(used.Type))
+            {
+                // A span is never missing, and has no lifted form.
+                return use(value);
+            }
+
+            var result = Lift(used);
+            Expression present = nullable
+                ? Expression.Property(held, nameof(Nullable<int>.HasValue))
+                : Expression.ReferenceNotEqual(held, Expression.Constant(null, held.Type));
+            return Expression.Block(result.Type, [held], Expression.Assign(held, value),
+                Expression.Condition(present, result, Expression.Default(result.Type)));
+        }
+
+        private Expression[] OrDefaults(IEnumerable<Expression> operands) =>
+            operands.Select(operand => OrDefault(Visit(operand)!, operand.Type)).ToArray();
+
+        private static Expression OrDefault(Expression expression, Type type) =>
+            expression.Type != type && Nullable.GetUnderlyingType(expression.Type) == type
+                ? Expression.Coalesce(expression, Expression.Default(type))
                 : expression;
 
-        private static Expression Unlift(Expression expression, Type expected)
-        {
-            if (expression.Type == expected)
-            {
-                return expression;
-            }
+        private static Expression Lift(Expression expression) =>
+            Lifted(expression.Type) is var lifted && lifted == expression.Type ? expression : Expression.Convert(expression, lifted);
 
-            if (Nullable.GetUnderlyingType(expression.Type) == expected)
-            {
-                return Expression.Coalesce(expression, Expression.Default(expected));
-            }
+        private static Type Lifted(Type type) =>
+            type.IsValueType && !IsNullable(type) ? typeof(Nullable<>).MakeGenericType(type) : type;
 
-            return expression;
-        }
+        /// <summary>Whether a conversion to a value type has nothing to convert when its operand is null.</summary>
+        private static bool IsMissable(UnaryExpression conversion, Expression operand) =>
+            conversion.Type.IsValueType && !IsNullable(conversion.Type)
+            && (IsNullable(operand.Type) || (!operand.Type.IsValueType && conversion.Method is null && CanBeNull(operand)));
+
+        private static bool CanBeNull(Expression expression) =>
+            (!expression.Type.IsValueType || IsNullable(expression.Type))
+            && expression is not (ParameterExpression or ConstantExpression { Value: not null } or NewExpression or MemberInitExpression
+                or ListInitExpression or NewArrayExpression or LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote });
+
+        private static bool IsSequence(Type type) => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type);
+
+        private static bool IsNullable(Type type) => Nullable.GetUnderlyingType(type) is not null;
+
+        private static MethodInfo Definition(MethodInfo method) => method.IsGenericMethod ? method.GetGenericMethodDefinition() : method;
     }
 }
