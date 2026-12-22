@@ -100,6 +100,8 @@ reads.ReadsWhole;                                         // true for o => o, or
 string[] names = ["Ana", "Bruno"];
 Expression<Func<Order, bool>> known = o => names.Contains(o.Customer.Name);
 known.EvaluateValues();                                   // Enumerable.Contains(value(string[]), o.Customer.Name)
+known.EvaluateValues(keep: node => node is MethodCallExpression { Method.DeclaringType.Name: "EF" });
+                                                          // what only the store runs stays as written
 known.ReplaceSpans();                                     // only the span form, nothing evaluated
 expression.GetValue();                                    // the value of what reads no parameter
 ```

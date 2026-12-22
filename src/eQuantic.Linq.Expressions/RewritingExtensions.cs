@@ -105,14 +105,18 @@ public static class RewritingExtensions
     /// created on the spot stay as they are written.
     /// </summary>
     /// <param name="expression">Expression to evaluate.</param>
+    /// <param name="keep">
+    /// Tells an expression that has no value here, although it reads no parameter: a function that only the store runs
+    /// (<c>EF.Constant(…)</c>, a driver's own methods). It stays as it is written, with everything around it that needs its value.
+    /// </param>
     /// <exception cref="ExpressionSerializationException">A part threw while it was evaluated.</exception>
-    public static Expression EvaluateValues(this Expression expression) =>
-        PartialEvaluator.Eval(NotNull(expression, nameof(expression)));
+    public static Expression EvaluateValues(this Expression expression, Func<Expression, bool>? keep = null) =>
+        PartialEvaluator.Eval(NotNull(expression, nameof(expression)), keep);
 
-    /// <inheritdoc cref="EvaluateValues(Expression)"/>
+    /// <inheritdoc cref="EvaluateValues(Expression, Func{Expression, bool})"/>
     /// <typeparam name="TDelegate">Delegate type of the lambda.</typeparam>
-    public static Expression<TDelegate> EvaluateValues<TDelegate>(this Expression<TDelegate> expression) =>
-        (Expression<TDelegate>)PartialEvaluator.Eval(NotNull(expression, nameof(expression)));
+    public static Expression<TDelegate> EvaluateValues<TDelegate>(this Expression<TDelegate> expression, Func<Expression, bool>? keep = null) =>
+        (Expression<TDelegate>)PartialEvaluator.Eval(NotNull(expression, nameof(expression)), keep);
 
     /// <summary>
     /// Puts <c>Enumerable.Contains</c> and <c>Enumerable.SequenceEqual</c> back where C# 14 bound an array to a span,

@@ -157,6 +157,28 @@ public class RewritingTests
         Assert.That(none.EvaluateValues().ToString(), Is.EqualTo("() => 10"));
     }
 
+    private static class Store
+    {
+        /// <summary>What a driver declares for its translator to find: it has no value anywhere else.</summary>
+        public static T Constant<T>(T value) => throw new InvalidOperationException($"{value} runs in the store alone.");
+    }
+
+    [Test]
+    public void What_only_the_store_runs_stays_as_it_is_written()
+    {
+        string? wanted = null;
+        var minimum = 5m;
+        static bool Keep(Expression node) => node is MethodCallExpression call && call.Method.DeclaringType == typeof(Store);
+
+        Assert.That(Of(x => (wanted == null || x.Customer.Name == wanted) && x.Total > Store.Constant(minimum + 1)).EvaluateValues(Keep).ToString(),
+            Is.EqualTo("x => (x.Total > Constant(6))"), "what it is given is evaluated");
+        Assert.That(Of(x => Store.Constant(true) || x.Total > minimum).EvaluateValues(Keep).ToString(),
+            Is.EqualTo("x => (Constant(True) OrElse (x.Total > 5))"), "a clause that needs its value is not known");
+        Assert.That(Of(x => (Store.Constant(wanted) ?? "a") == x.Customer.Name).EvaluateValues(Keep).ToString(),
+            Is.EqualTo("x => ((Constant(null) ?? \"a\") == x.Customer.Name)"));
+        Assert.Throws<ExpressionSerializationException>(() => Of(x => x.Total > Store.Constant(minimum)).EvaluateValues());
+    }
+
     [Test]
     public void Spans_alone_keep_the_variable()
     {

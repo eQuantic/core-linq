@@ -17,12 +17,14 @@ namespace eQuantic.Linq.Expressions.Conversion;
 /// </summary>
 internal static class PartialEvaluator
 {
-    public static Expression Eval(Expression expression)
+    /// <param name="expression">Expression to evaluate.</param>
+    /// <param name="keep">Tells an expression that stays as it is written, with everything around it that needs its value.</param>
+    public static Expression Eval(Expression expression, Func<Expression, bool>? keep = null)
     {
         expression = SpanRewriter.Rewrite(expression, evaluatedNext: true);
         while (true)
         {
-            var evaluator = new SubtreeEvaluator(new Nominator().Nominate(expression));
+            var evaluator = new SubtreeEvaluator(new Nominator(keep).Nominate(expression), keep);
             expression = evaluator.Visit(expression)!;
 
             // What was around a clause that is gone may be known now too (`!(true || x.Paid)`).
@@ -168,7 +170,13 @@ internal static class PartialEvaluator
     private sealed class Nominator : ExpressionVisitor
     {
         private readonly HashSet<Expression> _candidates = [];
+        private readonly Func<Expression, bool>? _keep;
         private bool _cannotBeEvaluated;
+
+        public Nominator(Func<Expression, bool>? keep)
+        {
+            _keep = keep;
+        }
 
         public HashSet<Expression> Nominate(Expression expression)
         {
@@ -190,7 +198,7 @@ internal static class PartialEvaluator
 
             if (!_cannotBeEvaluated)
             {
-                if (CanBeEvaluatedLocally(node))
+                if (CanBeEvaluatedLocally(node) && _keep?.Invoke(node) != true)
                 {
                     _candidates.Add(node);
                 }
@@ -211,11 +219,17 @@ internal static class PartialEvaluator
     /// </summary>
     private sealed class KnownBeforeAnyRow : ScopedExpressionVisitor
     {
+        private readonly Func<Expression, bool>? _keep;
         private bool _known = true;
 
-        public static bool Is(Expression expression)
+        private KnownBeforeAnyRow(Func<Expression, bool>? keep)
         {
-            var visitor = new KnownBeforeAnyRow();
+            _keep = keep;
+        }
+
+        public static bool Is(Expression expression, Func<Expression, bool>? keep)
+        {
+            var visitor = new KnownBeforeAnyRow(keep);
             visitor.Visit(expression);
             return visitor._known;
         }
@@ -227,7 +241,7 @@ internal static class PartialEvaluator
                 return node;
             }
 
-            _known = node.NodeType switch
+            _known = _keep?.Invoke(node) != true && node.NodeType switch
             {
                 ExpressionType.Parameter or ExpressionType.Lambda or ExpressionType.Quote or ExpressionType.New or ExpressionType.MemberInit
                     or ExpressionType.ListInit or ExpressionType.NewArrayInit or ExpressionType.NewArrayBounds or ExpressionType.Default =>
@@ -251,10 +265,12 @@ internal static class PartialEvaluator
     private sealed class SubtreeEvaluator : ExpressionVisitor
     {
         private readonly HashSet<Expression> _candidates;
+        private readonly Func<Expression, bool>? _keep;
 
-        public SubtreeEvaluator(HashSet<Expression> candidates)
+        public SubtreeEvaluator(HashSet<Expression> candidates, Func<Expression, bool>? keep)
         {
             _candidates = candidates;
+            _keep = keep;
         }
 
         /// <summary>Whether an operator gave its place to one of its operands.</summary>
@@ -350,12 +366,12 @@ internal static class PartialEvaluator
             }
 
             var value = Expression.Constant(known.Value, conversion.Parameters[0].Type);
-            return Fold(As(Eval(ParameterReplacer.Replace(conversion.Body, conversion.Parameters[0], value)), node.Type));
+            return Fold(As(Eval(ParameterReplacer.Replace(conversion.Body, conversion.Parameters[0], value), _keep), node.Type));
         }
 
         /// <summary>The operand C# runs first, as a constant when no row is needed to know it.</summary>
         private Expression VisitFirst(Expression operand) =>
-            !_candidates.Contains(operand) && KnownBeforeAnyRow.Is(operand) ? Evaluate(operand) : Visit(operand)!;
+            !_candidates.Contains(operand) && KnownBeforeAnyRow.Is(operand, _keep) ? Evaluate(operand) : Visit(operand)!;
 
         private Expression Fold(Expression left)
         {
