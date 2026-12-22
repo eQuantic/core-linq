@@ -36,12 +36,22 @@ automated release is exactly **`3.0.0`**, and normal feat/fix flow continues fro
 
 ## Arming and gating
 
-Without the `NUGET_KEY` secret (org-level in eQuantic, or set on the `nuget` environment),
-releases are **disarmed**: [release-verify.sh](../.github/scripts/release-verify.sh) fails the
-pipeline *before* anything is tagged, committed or published. With the key available, every
-qualifying push to `main` releases — the manual control is the `nuget` environment's
-*required reviewers* (Settings → Environments → `nuget`): with a reviewer configured, each
-release job pauses until someone approves it in the Actions UI.
+nuget.org is reached through **Trusted Publishing**: the release job's GitHub OIDC token is
+exchanged (`NuGet/login`) for a key that lives one hour, under a policy on nuget.org bound to this
+repository, `release.yml` and the `nuget` environment. No long-lived key is stored anywhere.
+
+A login that fails (no policy matching this repository, `release.yml` and the `nuget`
+environment, or no `NUGET_USER` secret) fails its own step, so the run stops before anything is
+analysed, tagged, committed or published. A login that answers with an empty key is caught next:
+[release-verify.sh](../.github/scripts/release-verify.sh) fails the pipeline at semantic-release's
+first step, and releases stay **disarmed** until the policy on nuget.org (owner eQuantic,
+repository core-linq, workflow `release.yml`, environment `nuget`) and the `NUGET_USER` secret are
+right. Either way nothing is cut. The login runs on every push to `main` or `preview`, even one
+that will release nothing, since it happens before semantic-release decides.
+
+With the policy in place, every qualifying push to `main` releases. The manual control is the
+`nuget` environment's *required reviewers* (Settings → Environments → `nuget`): with a reviewer
+configured, each release job pauses until someone approves it in the Actions UI.
 
 ## Channels
 
@@ -55,4 +65,6 @@ release job pauses until someone approves it in the Actions UI.
 - Mark breaking changes explicitly: `✨ feat!: …` and/or a `BREAKING CHANGE:` paragraph in the
   body. That's the only thing that produces a major bump.
 - A push that only contains non-releasing types simply results in "no release" — that's normal.
-- Secrets/config: `NUGET_KEY` is the eQuantic org secret; `GITHUB_TOKEN` is the workflow's own.
+- Secrets/config: `NUGET_USER` (an eQuantic org secret) is the nuget.org profile name the Trusted
+  Publishing policy belongs to, not an e-mail address. No NuGet key is stored: the job gets a
+  one-hour key at each release. `GITHUB_TOKEN` is the workflow's own.
