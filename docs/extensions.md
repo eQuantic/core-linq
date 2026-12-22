@@ -58,7 +58,7 @@ var selector = MemberPathExtensions.ToSelector<Order>("customer.name");
 ```
 
 `ToSelector` is how you accept `?orderBy=customer.name` in code that never referenced
-`eQuantic.Linq.Web`.
+`eQuantic.Linq.Web`. The path reaches public members only.
 
 ## Models straight onto queries — `QueryableModelExtensions`
 
@@ -75,6 +75,34 @@ db.Orders.WhereJson(json);              // same, one step earlier (raw JSON in)
 
 Every overload takes an optional `ExpressionSerializer` — pass your
 [`CreateSecure`](security.md) instance when the model came from outside.
+
+## Rewriting — `RewritingExtensions`
+
+For a library that translates expressions of its own. A parameter that a nested lambda declares belongs to that lambda:
+it is neither replaced nor counted as read.
+
+```csharp
+Expression<Func<Customer, bool>> named = c => c.Name == "Ana";
+Expression<Func<Order, Customer>> customer = o => o.Customer;
+
+named.Inline(customer.Body);                              // o.Customer.Name == "Ana"
+body.ReplaceParameter(parameter, replacement);            // one parameter
+body.ReplaceParameters(replacements);                     // several, all at once: two can change places
+
+body.ReadsParameter();                                    // any? without one, it has a value already
+body.ReadsParameter(parameter);                           // this one?
+
+var reads = predicate.GetMemberReads();                   // o => o.Customer.Name == "a" && o.Total > 1
+reads.Select(read => read.Path);                          // "Customer.Name", "Total"
+reads.Select(read => read.Root.Name);                     // "Customer", "Total"
+reads.ReadsWhole;                                         // true for o => o, or o.IsLate()
+
+string[] names = ["Ana", "Bruno"];
+Expression<Func<Order, bool>> known = o => names.Contains(o.Customer.Name);
+known.EvaluateValues();                                   // Enumerable.Contains(value(string[]), o.Customer.Name)
+known.ReplaceSpans();                                     // only the span form, nothing evaluated
+expression.GetValue();                                    // the value of what reads no parameter
+```
 
 ## What deliberately didn't make the cut
 

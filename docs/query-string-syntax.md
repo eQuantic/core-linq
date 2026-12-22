@@ -1,8 +1,8 @@
 # Query-string syntax reference
 
 Everything below parses into a typed expression tree through the engine's inference — the parser
-itself knows no types, only names and raw values. Names match case-insensitively (plus `[Column]`
-fallback), values coerce against the member's type.
+itself knows no types, only names and raw values. Names match public members case-insensitively
+(plus `[Column]` fallback), values coerce against the member's type.
 
 ```csharp
 var query = EntityQuery.Parse<Order>(Request.QueryString.Value);
@@ -22,7 +22,9 @@ var shaped = query.ApplyWithSelection(db.Orders); // + select projection
 | `status:neq(Cancelled)` | `!=` |
 | `id:3` | shorthand equality |
 | `customer.isVip:true` | booleans coerce too |
-| `createdAt:gte(2026-02-01)` | dates in ISO/invariant format |
+| `createdAt:gte(2026-02-01)` | dates in ISO/invariant format, see [values](#values) |
+| `customer.name:gt(M)` | text is ordered through `CompareTo` |
+| `status:gte(Paid)` | an enum is ordered by its number |
 | `reference:eq(aaaaaaaa-…)` | GUIDs |
 | `discount:eq(null)` / `deliveredAt:neq(null)` | null tests over nullables |
 
@@ -75,12 +77,47 @@ Paths may contain method segments; aggregates take a nested path or filters:
 | `customer.name.substring(0,3):eq(Ali)` | literal arguments |
 | `customer.name.length:gte(5)` | properties of results |
 
+The methods a query string may call are the ones that only compute:
+
+- **sequences**: `any`, `all`, `count`, `longCount`, `sum`, `min`, `max`, `average`, `contains`, `first`, `last`,
+  `single`, `elementAt` (each with its `OrDefault`), `distinct`, `skip`, `take`;
+- **text**: casing, `trim`, `substring`, `remove`, `split`, `indexOf`, `contains`, `startsWith`, `endsWith`, `equals`,
+  `compareTo`;
+- **numbers, dates, `Guid`, enums**: their own instance methods (`at.value.addDays(1)`, `total.toString()`);
+- **collections**: `contains`, `containsKey`, `containsValue`, `indexOf`.
+
+Anything else answers like a name that does not exist. A host adds methods of its own:
+
+```csharp
+var options = new QueryStringOptions()
+    .AllowMethods(typeof(Order), nameof(Order.IsLate));     // isLate():eq(true)
+```
+
+The extension methods of a class listed in `ExpressionSerializerOptions.ExtensionMethodTypes` need no other permission.
+
 ## Sorting (`orderBy=`)
 
 ```
 orderBy=total:desc,customer.name          direction defaults to asc
 orderBy=customer.name.toLower():desc      method segments allowed
 ```
+
+## Values
+
+A value means the same whatever the server's time zone and culture:
+
+| Member | Text |
+|--------|------|
+| `DateTime` | `2026-01-02T03:04:05Z` and `…+02:00` are that instant, in UTC. With no zone it is taken as written (`Kind = Unspecified`) |
+| `DateTimeOffset` | the instant, in UTC. With no zone it is read as UTC |
+| `DateOnly`, `TimeOnly`, `TimeSpan` | `2026-01-02`, `08:30`, `1.02:03:04` |
+| numbers | invariant (`300.5`) |
+| enums | by name, in any casing |
+| `Guid`, `Uri`, `Version`, … | their usual text |
+| a type of your own | whatever its public static `Parse(string, IFormatProvider)` or `Parse(string)` takes |
+
+In a URL, write an offset's `+` as `%2B`, since a bare one is a space. A value the type refuses, and an ordered
+comparison over a type that has no order, throw `ExpressionSerializationException`: answer 400.
 
 ## Paging (`skip=` / `take=`)
 
@@ -102,6 +139,8 @@ keys and serializable in responses.
   applied to pure LINQ-to-objects (`.AsQueryable()` sources) get C# `?.`-style guards
   (`customer.address.city:eq(X)` won't throw on a null `Address`); relational providers receive the
   clean tree — SQL is null-safe natively.
+- **A missing value is neither before nor after another**: `name:gt(A)` and `name:lt(Z)` both leave out a row whose name
+  is null.
 - **Values parse with the invariant culture** by default (`300.5`, not `300,5` — the comma reads as
   a thousands separator). Configure `ExpressionSerializerOptions.FormatProvider` to change that.
 - Repeated `filter=` parameters AND together; parsed filters are cached per options instance.

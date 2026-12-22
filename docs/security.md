@@ -28,7 +28,9 @@ This flips every lever at once:
 | Lever | Default serializer | `CreateSecure` |
 |-------|-------------------|----------------|
 | Type resolution | any loadable type | **Strict**: aliases + safe BCL primitives + your contract types only |
-| Method binding | any resolvable method | **allow-list**: `Queryable`/`Enumerable`/`string`/`Math`/date-time/`Guid`/collections/your contracts |
+| Members | any, private ones included | **public** properties, fields and constructors (`PublicOnly`) |
+| Method binding | any resolvable method | **allow-list** of public methods: `Queryable`/`Enumerable`/`string`/`Math`/date-time/`Guid`/enums/collections/your contracts, never `GetType` |
+| Statements | loops, jumps, assignments | **refused**, with calls that change a collection (`AllowStatements = false`). A payload still assigns the variables it declares and fills the collections it creates |
 | `MaxDepth` / `MaxNodes` | 1024 / 100 000 | 256 / 10 000 |
 | Anonymous types | up to 2048 emitted shapes | capped at 256 |
 
@@ -49,23 +51,40 @@ var serializer = ExpressionSerializer.CreateSecure(
 `MethodFilter` is the final gate — return `false` and the call node is rejected regardless of
 anything else.
 
+The public methods of your contracts stay callable, so register types whose methods only compute, or narrow
+`MethodFilter`. What none of this limits is how much work a payload asks for once you run it
+(`Enumerable.Range(0, int.MaxValue)` is a valid expression): hand the tree to a database with a timeout, rather than
+running it over a collection in memory.
+
 ## Hardening the query-string layer
 
-The parser inherits whatever serializer it's given, so the same one-liner exists there:
+Out of the box, a query string names **public members** and calls **methods that only compute**
+([the list](query-string-syntax.md#aggregates--method-segments)), whichever serializer the options carry. Anything else
+answers exactly as a name that does not exist. The rule travels with the parsed model (`ExpressionModel.Reach`), so it
+holds for a filter, a sort, a projection, a `QueryFilterCollection` and a `QueryStringSpecification` alike.
+
+- `options.AllowMethods(typeof(Order), nameof(Order.IsLate))` adds methods of your own.
+- `options.Reach` replaces the rule, for instance with `ExpressionReach.Computing.Allow(…)` shared by several options.
+
+The rule stays in the process. A model you write to JSON and read elsewhere is a payload like any other there: read it
+with `CreateSecure`.
+
+A strict serializer narrows what is left, the types and the sizes:
 
 ```csharp
 var options = new QueryStringOptions().UseStrictSerializer(typeof(Order), typeof(Customer));
 var query = EntityQuery.Parse<Order>(queryString, options);
 ```
 
-The grammar itself is already narrow (an attacker can't invent arbitrary calls from
-`filter=…` — only member paths, whitelisted operators and simple method segments), plus a nesting
-cap of 64 on `and`/`or`/`not` groups. Strict mode simply removes the residual resolution surface.
+The grammar itself is narrow too (member paths, a fixed set of operators and simple method segments), with a nesting cap
+of 64 on groups and on paths inside paths.
 
 ## Practical checklist
 
 - [ ] Untrusted JSON payloads → `CreateSecure` with exactly your contract types.
-- [ ] Untrusted query strings → `QueryStringOptions.UseStrictSerializer(...)`.
+- [ ] Untrusted query strings → filter over a DTO that holds only what the caller may see: every public member of the type
+      can be filtered and sorted by, which tells its values apart even when the response leaves them out.
+- [ ] `QueryStringOptions.UseStrictSerializer(...)` on top, for the types and the sizes.
 - [ ] Execute rebuilt trees only against **pre-scoped** `IQueryable`s (tenant filter applied first).
 - [ ] Catch `QueryStringParseException` / serializer exceptions at the boundary and return 400 —
       they carry precise, safe-to-log messages.

@@ -19,6 +19,13 @@ What it refuses to fold is the interesting part, because folding there would des
   (Found and fixed by test: zero-lambda operators like `Distinct`/`Count` were the trap.)
 - Statement nodes, assignments, and comparer-typed arguments (comparers aren't value-serializable).
 
+A clause that is known this way decides as C# would run it. `wanted == null || x.Name == wanted.Name` is `true` when
+`wanted` is null, and nothing evaluates `wanted.Name`. The same goes for `&&`, `?:` and `??`. The non-short-circuiting `&`
+and `|` drop only an operand that changes nothing.
+
+C# 14 binds `array.Contains(value)` to a span, which no provider translates. The encoder writes it as
+`Enumerable.Contains`, the form earlier compilers produced. An array that is null holds nothing, as an empty span does.
+
 ## Encoding: query roots
 
 An `IQueryable` pipeline bottoms out in a provider-specific constant (an EF `DbSet<Order>`, an
@@ -33,7 +40,8 @@ Decoding is expected-type-driven (details in [the model guide](expression-model.
 mechanical core:
 
 - **Member resolution** on the owner's static type: exact name → case-insensitive → `[Column]`
-  fallback (attribute matched by full name string, so no EF package reference).
+  fallback (attribute matched by full name string, so no EF package reference). A public member wins over a private one,
+  so `name` is the property `Name` and not the field behind it.
 - **Method binding**: candidates from the target type, then the configured extension holders
   (`Queryable` before `Enumerable`; the receiver's static type decides which applies). Generic
   methods go through a **type unifier** that solves type parameters against the decoded argument
@@ -44,11 +52,13 @@ mechanical core:
   `Contains(string)` or EF can't translate — then signature ordinal). Same payload, same tree, on
   every machine.
 - **Constant materialization** happens against the context type, culture-invariant by default
-  (`FormatProvider`), accepting strings for numbers/dates/enums/GUIDs so hand-written payloads
-  survive JavaScript's type system.
+  (`FormatProvider`), accepting strings for numbers/dates/enums/GUIDs and any type with a `Parse`, so hand-written
+  payloads survive JavaScript's type system.
+- **Ordered comparisons** over a type with no operator for them go through `CompareTo` (text) or the number (enums), the
+  forms providers translate.
 
-Everything resolved is cached (`ReflectionCache`): member lookups, method candidate lists,
-constructed generics. Reflection cost is paid once per shape, not per payload.
+Members and methods are tabled once per type, and resolved signatures are cached. A name that does not exist is not
+remembered, since names come from callers.
 
 ## Anonymous types
 
@@ -63,8 +73,10 @@ entirely with `AllowAnonymousTypes = false` — [`CreateSecure`](security.md) ti
 
 `NullGuards.Apply(lambda)` rewrites member/call chains the way the C# `?.` operator would: each
 nullable link is checked, results lift to `Nullable<T>`, and boolean predicates land back on
-`bool` via `?? false`. It's a *rewrite*, not a runtime wrapper — the guarded tree is still a plain
-expression.
+`bool` via `?? false`. Nullable values, arrays, indexers and the sequence an `Enumerable` operator starts from are
+guarded too. Each step is read once, into a variable, however long the path. It's a *rewrite*, not a runtime wrapper —
+the guarded tree is still a plain expression. An extension method of your own runs as written: it may be there to
+handle the null.
 
 The query-string layer applies this automatically under `NullGuardMode.Auto`: at `Apply` time it
 looks at the `IQueryable`'s provider — an `EnumerableQuery` source (pure LINQ-to-objects) gets

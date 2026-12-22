@@ -153,6 +153,12 @@ public class QueryStringReachTests
     [TestCase("entries:any(amount:gt(1))")]
     [TestCase("entries.sum(amount):eq(5),entries.max(amount):eq(5),entries.count(amount:gt(1)):eq(1)")]
     [TestCase("entries.first().amount:eq(5)")]
+    [TestCase("entries.longCount():eq(1),entries.elementAt(0).amount:eq(5),entries.single().amount:eq(5)")]
+    [TestCase("entries.lastOrDefault().amount:eq(5),entries.singleOrDefault().amount:eq(5),entries.elementAtOrDefault(0).amount:eq(5)")]
+    [TestCase("tags.distinct().count():eq(1),tags.skip(1).count():eq(0),tags.take(1).count():eq(1)")]
+    [TestCase("name.remove(1):eq(A),name.trimStart().trimEnd():eq(Ana),name.startsWith(A):eq(true),name.endsWith(a):eq(true)")]
+    [TestCase("name.equals(Ana):eq(true),name.compareTo(Ana):eq(0),name.lastIndexOf(a):eq(2)")]
+    [TestCase("attributes.containsValue(gold):eq(true),attributes.get_Item(tier):eq(gold)")]
     [TestCase("kind:in(Some|Other),kind:neq(None)")]
     [TestCase("kind.toString():eq(Some)")]
     public void What_only_computes_is_applied(string filter)
