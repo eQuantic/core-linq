@@ -21,6 +21,23 @@ public class OperatorTests
     }
 
     [Test]
+    public void Casts_out_of_a_decimal()
+    {
+        // The operators differ by what they return alone: decimal declares one op_Explicit(decimal) per number.
+        Executes((Expression<Func<decimal, int>>)(x => (int)x), Args(2.9m), Args(-2.9m));
+        Executes((Expression<Func<decimal, long>>)(x => (long)x), Args(2.9m));
+        Executes((Expression<Func<decimal, short>>)(x => (short)x), Args(2.9m));
+        Executes((Expression<Func<decimal, byte>>)(x => (byte)x), Args(2.9m));
+        Executes((Expression<Func<decimal, uint>>)(x => (uint)x), Args(2.9m));
+        Executes((Expression<Func<decimal, double>>)(x => (double)x), Args(2.9m));
+        Executes((Expression<Func<decimal, float>>)(x => (float)x), Args(2.9m));
+        Executes((Expression<Func<decimal?, int?>>)(x => (int?)x), Args(2.9m), Args((object?)null));
+        Executes((Expression<Func<double, decimal>>)(x => (decimal)x), Args(2.9));
+        Executes((Expression<Func<int, decimal>>)(x => x), Args(3));
+        Executes(checked((Expression<Func<decimal, int>>)(x => (int)x)), Args(2.9m));
+    }
+
+    [Test]
     public void Checked_arithmetic()
     {
         var x = Expression.Parameter(typeof(int), "x");

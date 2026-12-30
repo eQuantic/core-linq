@@ -504,7 +504,8 @@ internal sealed class NodeToExpressionConverter
             : node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
                 ? Meaningful(expected)
                 : null;
-        var method = node.Method is null ? null : ResolveMethod(node.Method);
+        var converted = node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked ? type : null;
+        var method = node.Method is null ? null : ResolveMethod(node.Method, converted);
 
         if (operand is not null)
         {
@@ -1353,7 +1354,8 @@ internal sealed class NodeToExpressionConverter
     }
 
 
-    private MethodInfo ResolveMethod(MethodRef reference) => Approve(MemberResolver.ResolveMethod(reference, _resolver, Reaches));
+    private MethodInfo ResolveMethod(MethodRef reference, Type? converted = null) =>
+        Approve(MemberResolver.ResolveMethod(reference, _resolver, Reaches, converted));
 
     /// <summary>Whether the document may name the method at all; outside it, the method answers as one that does not exist.</summary>
     private bool Reaches(MethodInfo method)
