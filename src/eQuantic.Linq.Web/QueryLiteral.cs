@@ -20,6 +20,64 @@ internal static class QueryLiteral
         return string.Join(".", path.Split('.').Select(CamelCase));
     }
 
+    /// <summary>
+    /// The camelCase path of an ordering key, or an empty text for a key that is computed: arithmetic, a call, or a cast that
+    /// changes the number (<c>(int)o.Total</c>), which the member's path alone would order differently.
+    /// </summary>
+    public static string SortPath(LambdaExpression selector)
+    {
+        var current = selector.Body;
+        var isMember = false;
+        while (true)
+        {
+            switch (current)
+            {
+                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast when !ChangesTheNumber(cast):
+                    current = cast.Operand;
+                    break;
+                case MemberExpression { Expression: { } owner }:
+                    current = owner;
+                    isMember = true;
+                    break;
+                default:
+                    return isMember && current is ParameterExpression ? Path(selector) : string.Empty;
+            }
+        }
+    }
+
+    /// <summary>Whether a cast takes a number to a type that may not hold it as it is, so that two numbers may become one.</summary>
+    private static bool ChangesTheNumber(UnaryExpression cast)
+    {
+        var source = Nullable.GetUnderlyingType(cast.Operand.Type) ?? cast.Operand.Type;
+        var target = Nullable.GetUnderlyingType(cast.Type) ?? cast.Type;
+        if (source == target || Digits(source) is not { } from || Digits(target) is not { } to)
+        {
+            return false;
+        }
+
+        // Beside the whole numbers a wider type holds, only a float in a double keeps every digit.
+        return from.Whole
+            ? to.Bits < from.Bits || (from.Signed && !to.Signed)
+            : source != typeof(float) || target != typeof(double);
+    }
+
+    /// <summary>How many bits of a whole number a type holds exactly, and whether it holds whole numbers alone. An enum is its number.</summary>
+    private static (int Bits, bool Signed, bool Whole)? Digits(Type type) => Type.GetTypeCode(type) switch
+    {
+        TypeCode.SByte => (7, true, true),
+        TypeCode.Byte => (8, false, true),
+        TypeCode.Int16 => (15, true, true),
+        TypeCode.UInt16 => (16, false, true),
+        TypeCode.Int32 => (31, true, true),
+        TypeCode.UInt32 => (32, false, true),
+        TypeCode.Int64 => (63, true, true),
+        TypeCode.UInt64 => (64, false, true),
+        TypeCode.Single => (24, true, false),
+        TypeCode.Double => (53, true, false),
+        TypeCode.Decimal => (96, true, false),
+        _ => null,
+    };
+
     /// <summary>Validates and trims a caller-supplied path, used verbatim (may carry method/aggregate segments).</summary>
     public static string RawPath(string path)
     {

@@ -25,6 +25,11 @@ public static class QuerySortBuilder
 /// <see cref="QuerySortBuilder.Parse{T}"/> reads one back into a builder. Fills the gap left by the
 /// internal <see cref="QuerySort{T}"/> constructor — sorts can once again be authored in code.
 /// </summary>
+/// <remarks>
+/// A key may also be computed (<c>o =&gt; o.Price * o.Quantity</c>), for a sort that is applied where it was built or travels as a
+/// <see cref="QueryModel{T}"/>. The query-string syntax has no word for one: its sort has an empty <see cref="QuerySort{T}.Path"/>,
+/// and <see cref="ToString"/> throws.
+/// </remarks>
 /// <typeparam name="T">Root entity being ordered.</typeparam>
 public sealed class QuerySortBuilder<T>
 {
@@ -36,27 +41,27 @@ public sealed class QuerySortBuilder<T>
 
     internal QuerySortBuilder(IEnumerable<QuerySort<T>> sorts) => _sorts.AddRange(sorts);
 
-    /// <summary>Appends an ascending sort by the selected member (the primary sort).</summary>
-    /// <typeparam name="TKey">Member type.</typeparam>
-    /// <param name="selector">Member selector, e.g. <c>o =&gt; o.Customer.Name</c>.</param>
+    /// <summary>Appends an ascending sort by the selected key (the primary sort).</summary>
+    /// <typeparam name="TKey">Key type.</typeparam>
+    /// <param name="selector">The key: a member (<c>o =&gt; o.Customer.Name</c>), or a value computed from the entity.</param>
     public QuerySortBuilder<T> OrderBy<TKey>(Expression<Func<T, TKey>> selector) =>
         Add(selector, SortDirection.Ascending);
 
-    /// <summary>Appends a descending sort by the selected member (the primary sort).</summary>
-    /// <typeparam name="TKey">Member type.</typeparam>
-    /// <param name="selector">Member selector.</param>
+    /// <summary>Appends a descending sort by the selected key (the primary sort).</summary>
+    /// <typeparam name="TKey">Key type.</typeparam>
+    /// <param name="selector">The key: a member, or a value computed from the entity.</param>
     public QuerySortBuilder<T> OrderByDescending<TKey>(Expression<Func<T, TKey>> selector) =>
         Add(selector, SortDirection.Descending);
 
     /// <summary>Appends an ascending sort (reads as a secondary sort after previous calls).</summary>
-    /// <typeparam name="TKey">Member type.</typeparam>
-    /// <param name="selector">Member selector.</param>
+    /// <typeparam name="TKey">Key type.</typeparam>
+    /// <param name="selector">The key: a member, or a value computed from the entity.</param>
     public QuerySortBuilder<T> ThenBy<TKey>(Expression<Func<T, TKey>> selector) =>
         Add(selector, SortDirection.Ascending);
 
     /// <summary>Appends a descending sort (reads as a secondary sort after previous calls).</summary>
-    /// <typeparam name="TKey">Member type.</typeparam>
-    /// <param name="selector">Member selector.</param>
+    /// <typeparam name="TKey">Key type.</typeparam>
+    /// <param name="selector">The key: a member, or a value computed from the entity.</param>
     public QuerySortBuilder<T> ThenByDescending<TKey>(Expression<Func<T, TKey>> selector) =>
         Add(selector, SortDirection.Descending);
 
@@ -80,6 +85,7 @@ public sealed class QuerySortBuilder<T>
     public IReadOnlyList<QuerySort<T>> ToSorts() => _sorts;
 
     /// <summary>The <c>orderBy</c> query-string value (ascending direction is omitted, matching the parser default).</summary>
+    /// <exception cref="InvalidOperationException">A key is computed, and the syntax cannot say it.</exception>
     public override string ToString()
     {
         var builder = new StringBuilder();
@@ -88,6 +94,13 @@ public sealed class QuerySortBuilder<T>
             if (i > 0)
             {
                 builder.Append(',');
+            }
+
+            if (_sorts[i].Path.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"The sort by '{_sorts[i].KeySelector.Body}' is computed, and the query-string syntax orders by member paths. " +
+                    "Apply the sorts where they were built, or send them as a QueryModel.");
             }
 
             builder.Append(_sorts[i].Path);
@@ -107,7 +120,7 @@ public sealed class QuerySortBuilder<T>
             throw new ArgumentNullException(nameof(selector));
         }
 
-        _sorts.Add(new QuerySort<T>(QueryLiteral.Path(selector), direction, selector));
+        _sorts.Add(new QuerySort<T>(QueryLiteral.SortPath(selector), direction, selector));
         return this;
     }
 

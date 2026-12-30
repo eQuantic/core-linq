@@ -14,7 +14,12 @@ internal static class MemberResolver
     /// <param name="reference">The method, with its declaring type and its parameters.</param>
     /// <param name="resolver">Resolves the types the reference names.</param>
     /// <param name="reaches">What the payload may name; a method outside it answers as one that does not exist.</param>
-    public static MethodInfo ResolveMethod(MethodRef reference, ITypeResolver resolver, Func<MethodInfo, bool>? reaches = null)
+    /// <param name="converted">
+    /// The type a conversion ends in, when the method is the operator that makes it. Operators may differ by what they return
+    /// alone: <see cref="decimal"/> declares one <c>op_Explicit(decimal)</c> per number.
+    /// </param>
+    public static MethodInfo ResolveMethod(
+        MethodRef reference, ITypeResolver resolver, Func<MethodInfo, bool>? reaches = null, Type? converted = null)
     {
         if (reference.DeclaringType is null || reference.ParameterTypes is null)
         {
@@ -26,18 +31,27 @@ internal static class MemberResolver
         var genericArguments = reference.GenericArguments?.Select(resolver.ResolveType).ToArray() ?? Type.EmptyTypes;
         var parameterTypes = reference.ParameterTypes.Select(resolver.ResolveType).ToArray();
 
-        var key = BuildSignatureKey(declaringType, reference.Name, genericArguments, parameterTypes);
-        var method = ReflectionCache.GetOrResolveMethod(
-            key,
-            reference.Name,
-            () => FindMethod(declaringType, reference.Name, genericArguments, parameterTypes));
+        var key = BuildSignatureKey(declaringType, reference.Name, genericArguments, parameterTypes, returned: null);
+        var method = converted is null ? null : Find(converted);
+        method ??= Find(null);
 
         return method is not null && (reaches is null || reaches(method))
             ? method
             : throw new TypeResolutionException($"Method not found for signature '{key}'.");
+
+        MethodInfo? Find(Type? result)
+        {
+            // A lifted conversion (decimal? to int?) names the operator of the values themselves.
+            var returned = result is null ? null : Nullable.GetUnderlyingType(result) ?? result;
+            return ReflectionCache.GetOrResolveMethod(
+                returned is null ? key : BuildSignatureKey(declaringType, reference.Name, genericArguments, parameterTypes, returned),
+                reference.Name,
+                () => FindMethod(declaringType, reference.Name, genericArguments, parameterTypes, returned));
+        }
     }
 
-    private static string BuildSignatureKey(Type declaringType, string name, Type[] genericArguments, Type[] parameterTypes)
+    private static string BuildSignatureKey(
+        Type declaringType, string name, Type[] genericArguments, Type[] parameterTypes, Type? returned)
     {
         var builder = new StringBuilder(declaringType.AssemblyQualifiedName ?? declaringType.ToString())
             .Append("::")
@@ -53,10 +67,16 @@ internal static class MemberResolver
             builder.Append("|p:").Append(parameter.AssemblyQualifiedName ?? parameter.ToString());
         }
 
+        if (returned is not null)
+        {
+            builder.Append("|r:").Append(returned.AssemblyQualifiedName ?? returned.ToString());
+        }
+
         return builder.ToString();
     }
 
-    private static MethodInfo? FindMethod(Type declaringType, string name, Type[] genericArguments, Type[] parameterTypes)
+    private static MethodInfo? FindMethod(
+        Type declaringType, string name, Type[] genericArguments, Type[] parameterTypes, Type? returned)
     {
         foreach (var candidate in ReflectionCache.MethodsNamed(declaringType, name))
         {
@@ -89,7 +109,8 @@ internal static class MemberResolver
                 method = candidate;
             }
 
-            if (ParametersMatch(method.GetParameters(), parameterTypes))
+            if (ParametersMatch(method.GetParameters(), parameterTypes)
+                && (returned is null || (Nullable.GetUnderlyingType(method.ReturnType) ?? method.ReturnType) == returned))
             {
                 return method;
             }

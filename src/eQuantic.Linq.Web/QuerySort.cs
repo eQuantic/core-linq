@@ -26,7 +26,7 @@ public sealed class QuerySort<T>
         _resolve = resolve;
     }
 
-    /// <summary>Original path text (e.g. <c>customer.name</c>).</summary>
+    /// <summary>Original path text (e.g. <c>customer.name</c>), or an empty text when the key is computed.</summary>
     public string Path { get; }
 
     /// <summary>Sort direction.</summary>
