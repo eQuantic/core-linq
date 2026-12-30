@@ -180,6 +180,11 @@ string orderBy = QuerySortBuilder.For<Order>()
     .ThenBy(o => o.Customer.Name)
     .ToString();                              // "total:desc,customer.name"
 
+// A key may be computed, for a sort applied where it is built. The syntax has no word for it, so ToString() throws.
+var sorts = QuerySortBuilder.For<Order>()
+    .OrderByDescending(o => o.Total - (o.Discount ?? 0m))
+    .ToSorts();
+
 // Reverse: query string → typed, then inspect / extend / re-emit
 var predicate = QueryFilterBuilder.Parse<Order>("total:gt(100)")
     .And(o => o.Status, FilterOperator.Equal, OrderStatus.Paid)

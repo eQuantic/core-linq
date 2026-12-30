@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using eQuantic.Linq.Expressions.Tests.TestModel;
 using eQuantic.Linq.Web;
 
@@ -42,6 +43,81 @@ public class QuerySortBuilderTests
     {
         const string orderBy = "total:desc,customer.name";
         Assert.That(QuerySortBuilder.Parse<Order>(orderBy).ToString(), Is.EqualTo(orderBy));
+    }
+
+    [Test]
+    public void A_computed_key_travels_as_it_was_written_with_no_path()
+    {
+        var sort = QuerySortBuilder.For<Order>().OrderByDescending(o => o.Total * o.Items.Count).ToSorts().Single();
+
+        var key = (Func<Order, decimal>)sort.KeySelector.Compile();
+        Assert.Multiple(() =>
+        {
+            Assert.That(sort.Path, Is.Empty);
+            Assert.That(sort.Direction, Is.EqualTo(SortDirection.Descending));
+            Assert.That(key(new Order { Total = 2.5m, Items = [new("a", 1m, 1), new("b", 1m, 1)] }), Is.EqualTo(5m));
+        });
+    }
+
+    [Test]
+    public void A_key_the_syntax_cannot_say_is_never_written_as_another()
+    {
+        var computed = QuerySortBuilder.For<Order>().OrderBy(o => o.Id).ThenBy(o => o.Total * 2);
+        var truncated = QuerySortBuilder.For<Order>().OrderBy(o => (int)o.Total);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => computed.ToString(), Throws.InvalidOperationException.With.Message.Contains("o.Total * 2"));
+            Assert.That(truncated.ToSorts()[0].Path, Is.Empty, "'total' alone orders by the whole total");
+            Assert.That(() => truncated.ToString(), Throws.InvalidOperationException.With.Message.Contains("o.Total"));
+        });
+    }
+
+    [Test]
+    public void A_cast_that_changes_no_value_keeps_the_path()
+    {
+        var sorts = QuerySortBuilder.For<Order>()
+            .OrderBy(o => (object)o.Total)
+            .ThenBy(o => (long)o.Id)
+            .ThenBy(o => (decimal?)o.Total)
+            .ThenBy(o => (int)o.Status)
+            .ToSorts();
+
+        Assert.That(sorts.Select(sort => sort.Path), Is.EqualTo(new[] { "total", "id", "total", "status" }));
+    }
+
+    [Test]
+    public void A_cast_that_may_make_two_numbers_one_is_computed()
+    {
+        var sorts = QuerySortBuilder.For<Order>()
+            .OrderBy(o => (double)o.Total)
+            .ThenBy(o => (float)o.Id)
+            .ThenBy(o => (byte)o.Status)
+            .ThenBy(o => (uint)o.Id)
+            .ThenBy(o => (decimal)(double)o.Total)
+            .ThenBy(o => (int?)o.Discount)
+            .ToSorts();
+
+        Assert.That(sorts.Select(sort => sort.Path), Is.All.Empty);
+    }
+
+    [Test]
+    public void A_computed_sort_applies_and_survives_the_query_model()
+    {
+        var model = new QueryModel<Order>
+        {
+            OrderBy = [new QuerySortModel { Key = ExpressionSerializer.Default.ToModel((Expression<Func<Order, decimal>>)(o => o.Total * -1), typeof(Order)) }],
+        };
+        Order[] orders = [new() { Id = 1, Total = 1m }, new() { Id = 2, Total = 3m }, new() { Id = 3, Total = 2m }];
+
+        var query = model.ToEntityQuery();
+        var again = query.ToQueryModel().ToEntityQuery();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query.Apply(orders.AsQueryable()).Select(o => o.Id), Is.EqualTo(new[] { 2, 3, 1 }));
+            Assert.That(again.Apply(orders.AsQueryable()).Select(o => o.Id), Is.EqualTo(new[] { 2, 3, 1 }));
+        });
     }
 }
 
