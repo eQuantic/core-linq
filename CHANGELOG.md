@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.9.0](https://github.com/eQuantic/core-linq/compare/v3.8.0...v3.9.0) (2026-12-31)
+
+### Features
+
+* a sort built in code may have any key ([#11](https://github.com/eQuantic/core-linq/issues/11)) ([ba6306d](https://github.com/eQuantic/core-linq/commit/ba6306dc6a8fa0f6d4eca62dbdc53236647e3b04))
+
 ## [3.8.0](https://github.com/eQuantic/core-linq/compare/v3.7.1...v3.8.0) (2026-12-22)
 
 ### Features
